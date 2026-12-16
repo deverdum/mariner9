@@ -1,7 +1,11 @@
 """Генератор презентации проекта в формате PPTX (`output/Презентация_Маринер_9.pptx`).
 
-13 слайдов (16:9) в едином строгом аэрокосмическом стиле МАИ.
-Автоматически подгружает актуальные графики, таблицы, скриншоты KSP и метрики.
+12 слайдов (16:9), строгий минималистичный инженерный стиль (белый лист, тонкие линии,
+чистая типографика без декоративных карточек) с чётким распределением защиты на 4 человек:
+  - Егор (тимлид, инженер-математик, инженер KSP): слайды 1, 2, 4, 5, 12
+  - Андрей П. (аналитик): слайды 3, 10, 11
+  - Андрей Б. (инженер-программист): слайды 6, 7
+  - Тимофей (инженер-программист): слайды 8, 9
 """
 
 from __future__ import annotations
@@ -10,6 +14,7 @@ import json
 from pathlib import Path
 
 import pandas as pd
+from PIL import Image
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
@@ -20,124 +25,166 @@ ROOT = Path(__file__).resolve().parent.parent
 PLOTS_DIR = ROOT / "output" / "plots"
 TABLES_DIR = ROOT / "output" / "tables"
 TELEMETRY_DIR = ROOT / "telemetry"
-SCREENSHOTS_DIR = ROOT / "screenshots"
+SHOTS_DIR = ROOT / "output" / "screenshots_print"
+SHOTS_RAW_DIR = ROOT / "screenshots"
 PPTX_PATH = ROOT / "output" / "Презентация_Маринер_9.pptx"
 
-TOTAL_SLIDES = 13
+TOTAL_SLIDES = 12
+FONT_MAIN = "Helvetica Neue"
 
-BG_LIGHT = RGBColor(0xF6, 0xF8, 0xFB)
-NAVY = RGBColor(0x0F, 0x2B, 0x52)
-BLUE = RGBColor(0x1F, 0x5F, 0xA8)
-ACCENT = RGBColor(0xE6, 0x51, 0x00)
-TEAL = RGBColor(0x00, 0x69, 0x5C)
-TEXT_DARK = RGBColor(0x1E, 0x29, 0x3B)
-TEXT_MUTED = RGBColor(0x52, 0x60, 0x71)
+# Спокойная типографская палитра (никаких кислотных цветов и карточек)
 WHITE = RGBColor(0xFF, 0xFF, 0xFF)
-CARD_BG = RGBColor(0xFF, 0xFF, 0xFF)
-BORDER_GRAY = RGBColor(0xD2, 0xDC, 0xE8)
+BG_SUBTLE = RGBColor(0xF8, 0xFA, 0xFC)
+INK = RGBColor(0x11, 0x18, 0x27)
+MUTED = RGBColor(0x52, 0x60, 0x71)
+BLUE = RGBColor(0x1B, 0x49, 0x65)
+RED = RGBColor(0xA6, 0x1C, 0x1C)
+LINE = RGBColor(0xCB, 0xD5, 0xE1)
+TBL_HDR = RGBColor(0xE9, 0xEE, 0xF4)
+TBL_ALT = RGBColor(0xF8, 0xFA, 0xFC)
 
 
-def _new_slide(prs: Presentation, title: str, subtitle: str = "", slide_num: int = 0):
+def _set_notes(slide, text: str) -> None:
+    notes = slide.notes_slide
+    notes.notes_text_frame.text = text
+
+
+def _add_hline(slide, left: float, top: float, width: float, color=LINE, thickness_in: float = 0.015):
+    sh = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(left), Inches(top), Inches(width), Inches(thickness_in))
+    sh.fill.solid()
+    sh.fill.fore_color.rgb = color
+    sh.line.fill.background()
+
+
+def _add_vline(slide, left: float, top: float, height: float, color=LINE, thickness_in: float = 0.012):
+    sh = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(left), Inches(top), Inches(thickness_in), Inches(height))
+    sh.fill.solid()
+    sh.fill.fore_color.rgb = color
+    sh.line.fill.background()
+
+
+def _new_slide(prs: Presentation, title: str, subtitle: str, speaker: str, slide_num: int, notes: str = ""):
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     slide.background.fill.solid()
-    slide.background.fill.fore_color.rgb = BG_LIGHT
+    slide.background.fill.fore_color.rgb = WHITE
 
-    header = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), Inches(13.333), Inches(1.05))
-    header.fill.solid()
-    header.fill.fore_color.rgb = NAVY
-    header.line.fill.background()
+    # Тонкая верхняя акцентная линия
+    _add_hline(slide, 0.0, 0.0, 13.333, color=BLUE, thickness_in=0.06)
 
-    bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(1.05), Inches(13.333), Inches(0.05))
-    bar.fill.solid()
-    bar.fill.fore_color.rgb = ACCENT
-    bar.line.fill.background()
-
-    tb = slide.shapes.add_textbox(Inches(0.55), Inches(0.14), Inches(11.8), Inches(0.55))
+    # Заголовок
+    tb = slide.shapes.add_textbox(Inches(0.6), Inches(0.28), Inches(12.1), Inches(0.48))
     tf = tb.text_frame
     tf.word_wrap = True
     r = tf.paragraphs[0].add_run()
     r.text = title
-    r.font.name = "Calibri"
-    r.font.size = Pt(23)
+    r.font.name = FONT_MAIN
+    r.font.size = Pt(22)
     r.font.bold = True
-    r.font.color.rgb = WHITE
+    r.font.color.rgb = INK
 
+    # Короткий подзаголовок
     if subtitle:
-        tb2 = slide.shapes.add_textbox(Inches(0.55), Inches(0.66), Inches(11.8), Inches(0.32))
+        tb2 = slide.shapes.add_textbox(Inches(0.6), Inches(0.75), Inches(12.1), Inches(0.32))
         r2 = tb2.text_frame.paragraphs[0].add_run()
         r2.text = subtitle
-        r2.font.name = "Calibri"
-        r2.font.size = Pt(12.2)
-        r2.font.color.rgb = RGBColor(0xCB, 0xD5, 0xE1)
+        r2.font.name = FONT_MAIN
+        r2.font.size = Pt(11.5)
+        r2.font.color.rgb = MUTED
 
-    if slide_num > 0:
-        ft = slide.shapes.add_textbox(Inches(12.1), Inches(7.08), Inches(0.9), Inches(0.3))
-        pf = ft.text_frame.paragraphs[0]
-        pf.alignment = PP_ALIGN.RIGHT
-        rf = pf.add_run()
-        rf.text = f"{slide_num} / {TOTAL_SLIDES}"
-        rf.font.name = "Calibri"
-        rf.font.size = Pt(10.5)
-        rf.font.color.rgb = TEXT_MUTED
+    _add_hline(slide, 0.6, 1.12, 12.13, color=LINE, thickness_in=0.012)
 
+    # Нижняя строка: выступающий и номер слайда
+    _add_hline(slide, 0.6, 6.95, 12.13, color=LINE, thickness_in=0.01)
+
+    ft_l = slide.shapes.add_textbox(Inches(0.6), Inches(7.02), Inches(9.5), Inches(0.32))
+    rl = ft_l.text_frame.paragraphs[0].add_run()
+    rl.text = f"АМС NASA «Маринер-9»  |  Выступает: {speaker}"
+    rl.font.name = FONT_MAIN
+    rl.font.size = Pt(9.8)
+    rl.font.color.rgb = MUTED
+
+    ft_r = slide.shapes.add_textbox(Inches(11.6), Inches(7.02), Inches(1.13), Inches(0.32))
+    pr = ft_r.text_frame.paragraphs[0]
+    pr.alignment = PP_ALIGN.RIGHT
+    rr = pr.add_run()
+    rr.text = f"{slide_num} / {TOTAL_SLIDES}"
+    rr.font.name = FONT_MAIN
+    rr.font.size = Pt(9.8)
+    rr.font.color.rgb = MUTED
+
+    if notes:
+        _set_notes(slide, notes)
     return slide
 
 
-def _add_card(slide, left: float, top: float, width: float, height: float, title: str, bullets: list[str], accent=BLUE):
-    card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(left), Inches(top), Inches(width), Inches(height))
-    card.adjustments[0] = 0.04
-    card.fill.solid()
-    card.fill.fore_color.rgb = CARD_BG
-    card.line.color.rgb = BORDER_GRAY
-    card.line.width = Pt(1)
-
-    strip = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(left), Inches(top), Inches(0.08), Inches(height))
-    strip.fill.solid()
-    strip.fill.fore_color.rgb = accent
-    strip.line.fill.background()
-
-    tb = slide.shapes.add_textbox(Inches(left + 0.22), Inches(top + 0.12), Inches(width - 0.34), Inches(height - 0.2))
+def _add_section_text(slide, left: float, top: float, width: float, height: float, heading: str, items: list[str], font_pt: float = 12.2):
+    tb = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(height))
     tf = tb.text_frame
     tf.word_wrap = True
 
-    p0 = tf.paragraphs[0]
-    r0 = p0.add_run()
-    r0.text = title
-    r0.font.name = "Calibri"
-    r0.font.size = Pt(14.5)
-    r0.font.bold = True
-    r0.font.color.rgb = NAVY
-    p0.space_after = Pt(5)
+    if heading:
+        p0 = tf.paragraphs[0]
+        p0.space_after = Pt(6)
+        r0 = p0.add_run()
+        r0.text = heading
+        r0.font.name = FONT_MAIN
+        r0.font.size = Pt(13.5)
+        r0.font.bold = True
+        r0.font.color.rgb = BLUE
+        start_first = False
+    else:
+        start_first = True
 
-    for b in bullets:
-        p = tf.add_paragraph()
-        p.space_after = Pt(3.5)
+    for idx, txt in enumerate(items):
+        p = tf.paragraphs[0] if (start_first and idx == 0) else tf.add_paragraph()
+        p.space_after = Pt(6)
         r = p.add_run()
-        r.text = f"• {b}"
-        r.font.name = "Calibri"
-        r.font.size = Pt(12.0)
-        r.font.color.rgb = TEXT_DARK
+        r.text = f"—  {txt}"
+        r.font.name = FONT_MAIN
+        r.font.size = Pt(font_pt)
+        r.font.color.rgb = INK
 
 
-def _add_table_pptx(slide, left: float, top: float, width: float, height: float, headers: list[str], rows: list[list[str]], font_pt: float = 10.0):
+def _add_kpi(slide, left: float, top: float, width: float, value: str, label: str, accent=BLUE):
+    tb = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(1.05))
+    tf = tb.text_frame
+    tf.word_wrap = True
+    p0 = tf.paragraphs[0]
+    p0.space_after = Pt(2)
+    r0 = p0.add_run()
+    r0.text = value
+    r0.font.name = FONT_MAIN
+    r0.font.size = Pt(24)
+    r0.font.bold = True
+    r0.font.color.rgb = accent
+
+    p1 = tf.add_paragraph()
+    r1 = p1.add_run()
+    r1.text = label
+    r1.font.name = FONT_MAIN
+    r1.font.size = Pt(10.0)
+    r1.font.color.rgb = MUTED
+
+
+def _add_table_clean(slide, left: float, top: float, width: float, height: float, headers: list[str], rows: list[list[str]], font_pt: float = 9.8):
     shape = slide.shapes.add_table(len(rows) + 1, len(headers), Inches(left), Inches(top), Inches(width), Inches(height))
     tbl = shape.table
     for j, h in enumerate(headers):
         cell = tbl.cell(0, j)
         cell.fill.solid()
-        cell.fill.fore_color.rgb = NAVY
+        cell.fill.fore_color.rgb = TBL_HDR
         cell.vertical_anchor = MSO_ANCHOR.MIDDLE
         p = cell.text_frame.paragraphs[0]
-        p.alignment = PP_ALIGN.CENTER
+        p.alignment = PP_ALIGN.CENTER if j > 0 else PP_ALIGN.LEFT
         r = p.add_run()
         r.text = str(h)
-        r.font.name = "Calibri"
+        r.font.name = FONT_MAIN
         r.font.size = Pt(font_pt)
         r.font.bold = True
-        r.font.color.rgb = WHITE
+        r.font.color.rgb = INK
 
     for i, row in enumerate(rows):
-        bg = RGBColor(0xF5, 0xF7, 0xFA) if i % 2 == 1 else WHITE
+        bg = TBL_ALT if i % 2 == 1 else WHITE
         for j, val in enumerate(row):
             cell = tbl.cell(i + 1, j)
             cell.fill.solid()
@@ -147,24 +194,28 @@ def _add_table_pptx(slide, left: float, top: float, width: float, height: float,
             p.alignment = PP_ALIGN.CENTER if j > 0 else PP_ALIGN.LEFT
             r = p.add_run()
             r.text = str(val)
-            r.font.name = "Calibri"
+            r.font.name = FONT_MAIN
             r.font.size = Pt(font_pt)
-            r.font.color.rgb = TEXT_DARK
+            r.font.color.rgb = INK
 
 
 def _add_picture_fit(slide, img_path: Path, left: float, top: float, max_w: float, max_h: float):
     if not img_path.exists():
         return
-    from PIL import Image
-
     with Image.open(img_path) as im:
         iw, ih = im.size
     ratio = min(max_w / iw, max_h / ih)
-    w = iw * ratio
-    h = ih * ratio
+    w, h = iw * ratio, ih * ratio
     x = left + (max_w - w) / 2
     y = top + (max_h - h) / 2
     slide.shapes.add_picture(str(img_path), Inches(x), Inches(y), width=Inches(w), height=Inches(h))
+
+
+def _shot(stem: str) -> Path:
+    p_jpg = SHOTS_DIR / f"{stem}.jpg"
+    if p_jpg.exists():
+        return p_jpg
+    return SHOTS_RAW_DIR / f"{stem}.png"
 
 
 def build_presentation() -> Path:
@@ -174,256 +225,279 @@ def build_presentation() -> Path:
 
     nasa_df = pd.read_csv(TABLES_DIR / "nasa_vs_model.csv") if (TABLES_DIR / "nasa_vs_model.csv").exists() else None
     sim_df = pd.read_csv(TABLES_DIR / "similarity_table.csv") if (TABLES_DIR / "similarity_table.csv").exists() else None
-    ksp_sum_df = pd.read_csv(TABLES_DIR / "ksp_vs_model.csv") if (TABLES_DIR / "ksp_vs_model.csv").exists() else None
     ksp_err_df = pd.read_csv(TABLES_DIR / "ksp_error_metrics.csv") if (TABLES_DIR / "ksp_error_metrics.csv").exists() else None
-    ksp_meta = json.loads((TELEMETRY_DIR / "ksp_mission_meta.json").read_text(encoding="utf-8")) if (TELEMETRY_DIR / "ksp_mission_meta.json").exists() else None
-    has_ksp = ksp_sum_df is not None and ksp_meta is not None
 
-    # === Слайд 1: Титульный ===
+    # === Слайд 1: Титульный (Егор) ===
     s1 = prs.slides.add_slide(prs.slide_layouts[6])
     s1.background.fill.solid()
-    s1.background.fill.fore_color.rgb = NAVY
+    s1.background.fill.fore_color.rgb = WHITE
+    _add_hline(s1, 0.0, 0.0, 13.333, color=BLUE, thickness_in=0.12)
 
-    band = s1.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(5.35), Inches(13.333), Inches(0.08))
-    band.fill.solid()
-    band.fill.fore_color.rgb = ACCENT
-    band.line.fill.background()
+    tb_u = s1.shapes.add_textbox(Inches(0.85), Inches(0.85), Inches(11.6), Inches(0.5))
+    ru = tb_u.text_frame.paragraphs[0].add_run()
+    ru.text = "МОСКОВСКИЙ АВИАЦИОННЫЙ ИНСТИТУТ  ·  ИНСТИТУТ № 8  ·  КАФЕДРА 806"
+    ru.font.name = FONT_MAIN
+    ru.font.size = Pt(11.5)
+    ru.font.bold = True
+    ru.font.color.rgb = BLUE
 
-    tb = s1.shapes.add_textbox(Inches(0.85), Inches(1.05), Inches(11.6), Inches(0.5))
-    r = tb.text_frame.paragraphs[0].add_run()
-    r.text = "МОСКОВСКИЙ АВИАЦИОННЫЙ ИНСТИТУТ • ВВЕДЕНИЕ В АВИАЦИОННУЮ И РАКЕТНО-КОСМИЧЕСКУЮ ТЕХНИКУ"
-    r.font.name = "Calibri"
-    r.font.size = Pt(12)
-    r.font.bold = True
-    r.font.color.rgb = RGBColor(0x93, 0xC5, 0xFD)
-
-    tb_t = s1.shapes.add_textbox(Inches(0.85), Inches(1.75), Inches(11.6), Inches(2.25))
+    tb_t = s1.shapes.add_textbox(Inches(0.85), Inches(1.65), Inches(11.6), Inches(1.75))
     tf_t = tb_t.text_frame
     tf_t.word_wrap = True
     rt = tf_t.paragraphs[0].add_run()
-    rt.text = "Проектирование полёта и виртуальное воссоздание миссии АМС NASA «Маринер-9»"
-    rt.font.name = "Calibri"
+    rt.text = "Проектирование полёта и моделирование миссии АМС NASA «Маринер-9»"
+    rt.font.name = FONT_MAIN
     rt.font.size = Pt(34)
     rt.font.bold = True
-    rt.font.color.rgb = WHITE
+    rt.font.color.rgb = INK
 
-    tb_s = s1.shapes.add_textbox(Inches(0.85), Inches(4.15), Inches(11.4), Inches(0.9))
-    rs = tb_s.text_frame.paragraphs[0].add_run()
-    rs.text = "Численная физико-математическая модель (Python, RK4 + задача Ламберта), автоматическая симуляция в Kerbal Space Program (kRPC) и верификация по данным NASA 1971 г."
-    rs.font.name = "Calibri"
-    rs.font.size = Pt(15.5)
-    rs.font.color.rgb = RGBColor(0xE2, 0xE8, 0xF0)
+    tb_s = s1.shapes.add_textbox(Inches(0.85), Inches(3.55), Inches(11.2), Inches(0.65))
+    tf_s = tb_s.text_frame
+    tf_s.word_wrap = True
+    rs = tf_s.paragraphs[0].add_run()
+    rs.text = "Численный расчёт траектории на Python (задача Ламберта, RK4), автоматическая симуляция в Kerbal Space Program (kRPC) и сравнение с данными запуска 1971 года"
+    rs.font.name = FONT_MAIN
+    rs.font.size = Pt(14.5)
+    rs.font.color.rgb = MUTED
 
-    tb_a = s1.shapes.add_textbox(Inches(0.85), Inches(5.75), Inches(11.4), Inches(1.1))
-    ra = tb_a.text_frame.paragraphs[0].add_run()
-    ra.text = "Выполнил(и): [ФИО]  |  Группа: [Группа]\nИнститут № 8, Кафедра 806  •  Москва, 2026"
-    ra.font.name = "Calibri"
-    ra.font.size = Pt(14)
-    ra.font.color.rgb = RGBColor(0xCB, 0xD5, 0xE1)
+    _add_hline(s1, 0.85, 4.55, 11.6, color=LINE, thickness_in=0.015)
 
-    # === Слайд 2: Цель и задачи ===
-    s2 = _new_slide(prs, "Цель, задачи и инженерная идея проекта", "Воссоздание первого в истории искусственного спутника другой планеты (1971)", 2)
-    _add_card(
-        s2, 0.55, 1.32, 12.2, 1.15,
-        "Цель проекта",
-        ["Спроектировать траекторию полёта АМС NASA «Маринер-9» от старта до выхода на орбиту планеты назначения, реализовать численный расчёт на Python, провести симуляцию в KSP и доказать совпадение с реальной миссией."],
-        accent=ACCENT,
-    )
-    _add_card(
-        s2, 0.55, 2.7, 6.2, 4.2,
-        "Шесть ключевых задач",
+    # Команда 4 человека
+    _add_table_clean(
+        s1, 0.85, 4.80, 11.6, 1.85,
+        ["Участник", "Роль в проекте", "Блок защиты"],
         [
-            "Изучить конструкцию АМС «Маринер-9», научные задачи и ход полёта 1971–1972 гг.",
-            "Составить физическую и математическую модели выведения, перелёта и захвата.",
-            "Реализовать численный алгоритм (RK4 + задача Ламберта) на Python.",
-            "Создать модель станции в KSP (`Mariner-9.craft`) и провести автополёт через kRPC.",
-            "Сравнить результаты Python, телеметрии KSP и реального запуска NASA.",
-            "Подготовить отчёт (DOCX), презентацию (PPTX) и видеоматериалы.",
-        ],
-        accent=BLUE,
-    )
-    _add_card(
-        s2, 7.0, 2.7, 5.75, 4.2,
-        "Почему Кербин → Дюна моделирует Земля → Марс?",
-        [
-            "Отношение орбит планет a₂ / a₁ совпадает с точностью 0,02% (1,5237 против 1,5240).",
-            "Гомановский фазовый угол старта идентичен: 44,34° (Марс) против 44,36° (Дюна).",
-            "Зонд в KSP (1182,5 кг, 500 кг топлива) повторяет массовую долю топлива Mariner 9 (42,3% vs 44,0%).",
-            "Целевая орбита Дюны (130 × 1680 км) масштабно копирует орбиту Mariner 9 (r_p/R ≈ 1,41, e ≈ 0,633).",
-        ],
-        accent=TEAL,
-    )
-
-    # === Слайд 3: Историческая миссия 1971 ===
-    s3 = _new_slide(prs, "Историческая миссия NASA «Маринер-9» (1971–1972)", "Первый искусственный спутник Марса — 7329 снимков и открытие долины Маринер", 3)
-    _add_table_pptx(
-        s3, 0.55, 1.35, 7.1, 5.5,
-        ["Этап / параметр", "Исторические данные NASA"],
-        [
-            ["Запуск (РН Atlas SLV-3C / Centaur D)", "30 мая 1971, 22:23 UTC"],
-            ["Масса АМС (полная / сухая / топливо)", "997,9 / 558,8 / 439,1 кг"],
-            ["Энергия отлёта C₃ / избыток v∞₁", "9,40 км²/с² / 3,066 км/с"],
-            ["Коррекция курса TCM-1 (5 июня 1971)", "Δv = 6,73 м/с"],
-            ["Длительность перелёта и путь", "167,1 сут • 398 млн км"],
-            ["Выход на орбиту Марса (MOI, 14.11.1971)", "Δv = 1600,5 м/с, t = 915,6 с"],
-            ["Расход топлива при захвате", "417 кг (остаток ~22 кг)"],
-            ["Начальная орбита захвата", "1398 × 17 916 км, e = 0,633, T = 12,57 ч"],
-            ["Научные итоги (698 витков)", "85% карты Марса, Олимп, Фобос и Деймос"],
+            ["Егор", "Тимлид, инженер-математик, инженер KSP", "Постановка, физ.-мат. модель, сборка Mariner-9.craft, итоги (сл. 1–2, 4–5, 12)"],
+            ["Андрей П.", "Аналитик", "История и данные NASA 1971, верификация, погрешности и подобие (сл. 3, 10–11)"],
+            ["Андрей Б.", "Инженер-программист", "Расчётное ядро Python (Ламберт, RK4), тесты pytest, графики и GIF (сл. 6–7)"],
+            ["Тимофей", "Инженер-программист", "kRPC-автопилот, выведение, перелёт к Дюне, TCM-1, телеметрия и видео (сл. 8–9)"],
         ],
         font_pt=10.2,
     )
-    _add_card(
-        s3, 7.9, 1.35, 4.9, 2.6,
-        "Конструкция и приборы",
-        [
-            "Восьмиугольный магниевый корпус (Ø 1,38 м), 4 панели СБ (размах 6,89 м, 500–800 Вт).",
-            "Маршевый ЖРД 1334,5 Н (N₂O₄/MMH, I_уд ≈ 286 с) с 5 включениями.",
-            "2 ТВ-камеры, ИК-спектрометр IRIS, ИК-радиометр IRR, УФ-спектрометр UVS.",
-        ],
-        accent=BLUE,
-    )
-    _add_card(
-        s3, 7.9, 4.2, 4.9, 2.65,
-        "Историческое значение",
-        [
-            "Опередил советскую АМС «Марс-2» на 13 суток, став первым спутником другой планеты.",
-            "Переждал глобальную пылевую бурю 1971 года на орбите благодаря перепрограммируемому БЦВМ.",
-            "Впервые доказал вулканическое и водное прошлое Марса.",
-        ],
-        accent=ACCENT,
-    )
 
-    # === Слайд 4: Конструкция Mariner-9 и KSP модель ===
-    s4 = _new_slide(prs, "Конструкция АМС «Маринер-9» и модель в KSP", "21 стандартная деталь stock: 3 ступени (Vector + Skipper + Spark), Δv ≈ 7,66 км/с", 4)
-    _add_picture_fit(s4, PLOTS_DIR / "diagram_mariner9_spacecraft.png", 0.35, 1.2, 12.6, 5.85)
+    tb_f = s1.shapes.add_textbox(Inches(0.85), Inches(6.85), Inches(11.6), Inches(0.35))
+    rf = tb_f.text_frame.paragraphs[0].add_run()
+    rf.text = "Дисциплина: «Введение в авиационную и ракетно-космическую технику»  ·  Группа: [укажите группу]  ·  Москва, 2026"
+    rf.font.name = FONT_MAIN
+    rf.font.size = Pt(10.5)
+    rf.font.color.rgb = MUTED
+    _set_notes(s1, "Егор: приветствие, представление темы проекта и распределение ролей между четырьмя участниками команды.")
 
-    # === Слайд 5: Физическая модель и Patched Conics ===
-    s5 = _new_slide(prs, "Физическая модель и схема сопряжённых конических сечений", "Разделение траектории на сферы влияния (SOI) и единый расчётный контур", 5)
-    _add_picture_fit(s5, PLOTS_DIR / "diagram_mission_profile.png", 0.35, 1.25, 12.6, 5.75)
+    # === Слайд 2: Цель, задачи и схема работы (Егор) ===
+    s2 = _new_slide(
+        prs,
+        "Цель проекта и постановка задачи",
+        "От исторических данных NASA 1971 года — к численной модели и проверке в симуляторе",
+        "Егор (тимлид, инженер-математик, инженер KSP)",
+        2,
+        "Егор: формулировка цели (спроектировать и проверить полёт Mariner 9), шесть задач и объяснение, почему пара Кербин–Дюна выбрана аналогом Земли–Марса.",
+    )
+    _add_section_text(
+        s2, 0.6, 1.35, 6.0, 5.2,
+        "Что требовалось сделать",
+        [
+            "Изучить конструкцию АМС «Маринер-9», РН Atlas-Centaur и траекторию 1971 года.",
+            "Составить физическую и математическую модели старта, перелёта и захвата.",
+            "Реализовать численный расчёт траектории и манёвров на Python.",
+            "Собрать аналог ракеты в KSP и провести автоматический полёт через kRPC.",
+            "Сравнить расчёт Python, телеметрию KSP и реальные данные NASA.",
+            "Оформить отчёт, презентацию, графики, 2D-анимацию и запись полёта.",
+        ],
+        font_pt=12.5,
+    )
+    _add_vline(s2, 6.85, 1.35, 5.2)
+    _add_section_text(
+        s2, 7.15, 1.35, 5.6, 2.7,
+        "Почему Кербин → Дюна моделирует Земля → Марс",
+        [
+            "Отношение орбит планет a₂ / a₁ совпадает до 0,02% (1,5237 и 1,5240).",
+            "Гомановский угол опережения одинаков: 44,34° и 44,36°.",
+            "Массовая доля топлива зонда: 44,0% у NASA и 42,3% в нашей модели KSP.",
+            "Орбита захвата у Дюны масштабно повторяет эллипс «Маринер-9».",
+        ],
+        font_pt=12.0,
+    )
+    _add_kpi(s2, 7.15, 4.45, 2.6, "1,524", "отношение орбит a₂ / a₁\nв обеих системах", BLUE)
+    _add_kpi(s2, 9.95, 4.45, 2.7, "14 / 14", "модульных тестов pytest\nпройдено без ошибок", BLUE)
+    _add_kpi(s2, 7.15, 5.70, 2.6, "0,14%", "средняя ошибка RK4 vs KSP\nна перелёте к Дюне", RED)
+    _add_kpi(s2, 9.95, 5.70, 2.7, "0,06%", "ошибка Δv_TMI модели\nпротив NASA 1971", RED)
 
-    # === Слайд 6: Математическая модель ===
-    s6 = _new_slide(prs, "Математическая модель и численный алгоритм (Python)", "ОДУ переменной массы (RK4), задача Ламберта и конечный тормозной импульс", 6)
-    _add_card(
-        s6, 0.55, 1.35, 6.05, 2.7,
-        "1. Выведение (2D ОДУ с атмосферой)",
-        [
-            "dv/dt = −(μ/r³)·r + (F(h)/m)·e_T(θ) − ½·ρ(h)·C_D·A·|v_rel|·v_rel / m",
-            "dm/dt = −F(h) / (I_уд(h)·g₀),  ρ(h) = ρ₀·exp(−h/H)",
-            "Интегрирование методом Рунге–Кутты 4-го порядка (Δt = 0,25 с).",
-        ],
-        accent=BLUE,
+    # === Слайд 3: Историческая миссия 1971 (Андрей П.) ===
+    s3 = _new_slide(
+        prs,
+        "Историческая миссия NASA «Маринер-9» (1971–1972)",
+        "Первый искусственный спутник другой планеты — исходные данные для верификации",
+        "Андрей П. (аналитик)",
+        3,
+        "Андрей П.: краткий обзор запуска 30 мая 1971, конструкции аппарата, торможения MOI 14 ноября 1971 и научных итогов миссии (пылевая буря, 7329 снимков, Олимп и долины Маринер).",
     )
-    _add_card(
-        s6, 0.55, 4.25, 6.05, 2.65,
-        "2. Межпланетный перелёт (Ламберт + RK4)",
+    _add_table_clean(
+        s3, 0.6, 1.38, 7.3, 5.25,
+        ["Параметр миссии", "Историческое значение (NASA / JPL)"],
         [
-            "Эфемериды планет: уравнение Кеплера M = E − e·sin(E) (Ньютон, 10⁻¹²).",
-            "Универсальный решатель Ламберта (функции Штумпфа C(z), S(z)) → v₁, v₂.",
-            "Уход: Δv_отл = √(v∞₁² + 2μ₁/r_park) − √(μ₁/r_park), β = arccos(1/e_hyp).",
-            "3D RK4 гелиоцентрический перелёт (1600 шагов, ошибка энергии < 5·10⁻¹⁴).",
+            ["Носитель и старт", "Atlas SLV-3C / Centaur D, 30.05.1971, 22:23 UTC"],
+            ["Масса АМС (полн. / сух. / топл.)", "997,9 / 558,8 / 439,1 кг (доля топлива 44,0%)"],
+            ["Энергия отлёта C₃ / избыток v∞₁", "9,40 км²/с² / 3,066 км/с"],
+            ["Коррекция курса TCM-1 (05.06.1971)", "Δv = 6,73 м/с (единственная за весь полёт)"],
+            ["Перелёт Земля → Марс", "167,08 сут · гелиоцентрический путь 398 млн км"],
+            ["Торможение MOI (14.11.1971)", "Δv = 1600,5 м/с, 915,6 с, расход 417 кг (ДУ 1334,5 Н)"],
+            ["Начальная орбита захвата", "1398 × 17 916 км, e = 0,6334, T = 12,57 ч, i = 64,4°"],
+            ["Рабочая орбита (с декабря 1971)", "1650 × 16 860 км, e = 0,6012, T = 11 ч 59 мин"],
         ],
-        accent=TEAL,
+        font_pt=10.2,
     )
-    _add_card(
-        s6, 6.85, 1.35, 5.9, 2.7,
-        "3. Конечный тормозной манёвр (MOI / DOI)",
+    _add_vline(s3, 8.15, 1.38, 5.25)
+    _add_section_text(
+        s3, 8.4, 1.38, 4.3, 5.25,
+        "Конструкция и научные итоги",
         [
-            "Импульс: Δv_cap = √(v∞₂² + 2μ₂/r_p) − √(μ₂·(2/r_p − 1/a_цел)).",
-            "Длительность: t_b = (m₀·u_e/F)·(1 − exp(−Δv/u_e)).",
-            "Численное интегрирование дуги торможения RK4 с отсечкой по r_a (учёт грав. потерь).",
+            "Восьмиугольный магниевый корпус (Ø 1,38 м), 4 солнечные панели (размах 6,89 м, 500–800 Вт).",
+            "Приборы (63,1 кг): 2 ТВ-камеры, ИК-спектрометр IRIS, радиометр IRR, УФ-спектрометр UVS.",
+            "Вышел на орбиту Марса на 13 суток раньше «Марса-2».",
+            "Переждал глобальную пылевую бурю, передал 7329 снимков (85% поверхности), открыл Олимп и долины Маринер.",
         ],
-        accent=ACCENT,
-    )
-    _add_card(
-        s6, 6.85, 4.25, 5.9, 2.65,
-        "4. Программная верификация (pytest)",
-        [
-            "Пакет mariner9: constants, physics, model, flight, telemetry, compare, plots, animate.",
-            "14 автоматических модульных тестов pytest (Кеплер, Ламберт, Циолковский, RK4, kRPC).",
-            "Единый код рассчитывает и историческую миссию 1971 г., и перелёт Кербин → Дюна.",
-        ],
-        accent=NAVY,
-    )
-
-    # === Слайд 7: Расчёт реальной миссии Земля -> Марс 1971 ===
-    s7 = _new_slide(prs, "Численный расчёт миссии NASA «Маринер-9» (1971)", "Решатель Ламберта + RK4 на исторических датах 30 мая — 14 ноября 1971 г.", 7)
-    _add_picture_fit(s7, PLOTS_DIR / "model_earth_mars_1971.png", 0.35, 1.2, 12.6, 5.85)
-
-    # === Слайд 8: Верификация модели против NASA 1971 ===
-    s8 = _new_slide(prs, "Верификация модели Python против реальных данных NASA (1971)", "Совпадение ключевых параметров в пределах 0,1% – 5,4%", 8)
-    if nasa_df is not None:
-        _add_table_pptx(
-            s8, 0.55, 1.32, 7.65, 5.55,
-            ["Параметр", "Ед.", "NASA 1971", "Python RK4", "Откл., %"],
-            [
-                [
-                    str(r["Параметр"]),
-                    str(r["Ед."]),
-                    f"{r['NASA_1971']:g}",
-                    f"{r['Модель_Python']:g}",
-                    f"{r['Отклонение_%']:+.2f}%",
-                ]
-                for _, r in nasa_df.iterrows()
-            ],
-            font_pt=9.4,
-        )
-    _add_card(
-        s8, 8.45, 1.32, 4.35, 5.55,
-        "Ключевые подтверждения",
-        [
-            "Энергия C₃: 9,36 vs 9,40 км²/с² (−0,4%).",
-            "Импульс отлёта Δv_TMI: 3645 vs 3647 м/с (−0,06%).",
-            "Гелиоцентрический путь: 399,5 vs 398,0 млн км (+0,38%).",
-            "Расход топлива MOI: 417,8 vs 417,0 кг (+0,19%).",
-            "Период орбиты захвата: 12,53 vs 12,57 ч (−0,32%).",
-            "Отличие Δv_MOI (~5%) объясняется поворотом плоскости орбиты (i = 64,4°) у реальной АМС.",
-        ],
-        accent=TEAL,
+        font_pt=11.8,
     )
 
-    # === Слайд 9: Выведение в KSP ===
-    s9 = _new_slide(prs, "Симуляция в KSP (kRPC): выведение на орбиту Кербина", "Сравнение расчётного профиля выведения (RK4) с телеметрией KSP", 9)
-    shot_launch = SCREENSHOTS_DIR / "02_ascent_kerbin.png"
-    if shot_launch.exists():
-        _add_picture_fit(s9, PLOTS_DIR / "compare_kerbin_ascent.png", 0.35, 1.22, 8.2, 5.8)
-        _add_picture_fit(s9, shot_launch, 8.7, 1.35, 4.3, 3.3)
-        _add_card(
-            s9, 8.7, 4.85, 4.3, 2.05,
-            "Особенности выведения",
-            [
-                "Сброс 1-й ступени (Vector) и обтекателя AE-FF2 на h > 60 км.",
-                "Выход на опорную орбиту 100 км с запасом Δv 2-й ступени > 2500 м/с.",
-            ],
-            accent=ACCENT,
-        )
-    else:
-        _add_picture_fit(s9, PLOTS_DIR / "compare_kerbin_ascent.png", 0.4, 1.2, 12.5, 5.85)
+    # === Слайд 4: Компоновка Mariner-9 и KSP модель (Егор) ===
+    s4 = _new_slide(
+        prs,
+        "Компоновка АМС «Маринер-9» и модель Mariner-9.craft",
+        "Трёхступенчатая схема в KSP (21 деталь stock, m₀ = 63,2 т, суммарный запас Δv ≈ 7,66 км/с)",
+        "Егор (тимлид, инженер-математик, инженер KSP)",
+        4,
+        "Егор: пояснение соответствия между реальным Atlas-Centaur + Mariner 9 и собранной моделью Mariner-9.craft (Vector, Skipper, обтекатель AE-FF2, зонд OKTO с 4 панелями OX-4L, антенной RA-15 и двигателем Spark).",
+    )
+    _add_picture_fit(s4, PLOTS_DIR / "diagram_mariner9_spacecraft.png", 0.45, 1.25, 12.4, 5.55)
 
-    # === Слайд 10: Межпланетный перелёт Кербин -> Дюна ===
-    s10 = _new_slide(prs, "Межпланетный перелёт Кербин → Дюна и захват DOI", "Автопоиск встречи с Дюной, отделение АМС с 4 СБ, коррекция TCM-1 и торможение Spark", 10)
-    shot_probe = SCREENSHOTS_DIR / "03_mariner9_deployed.png"
-    if shot_probe.exists():
-        _add_picture_fit(s10, PLOTS_DIR / "model_kerbin_duna_trajectory.png", 0.35, 1.22, 8.35, 5.8)
-        _add_picture_fit(s10, shot_probe, 8.85, 1.35, 4.15, 3.25)
-        _add_card(
-            s10, 8.85, 4.8, 4.15, 2.1,
-            "Воспроизведение этапа 1971",
-            [
-                "2-я ступень Skipper (Centaur) выполняет TDI (~1043 м/с) и отделяется.",
-                "АМС раскрывает 4 СБ, проводит TCM-1 и тормозит у Дюны ЖРД Spark.",
-            ],
-            accent=TEAL,
-        )
-    else:
-        _add_picture_fit(s10, PLOTS_DIR / "model_kerbin_duna_trajectory.png", 0.4, 1.2, 12.5, 5.85)
+    # === Слайд 5: Физико-математическая модель (Егор) ===
+    s5 = _new_slide(
+        prs,
+        "Физическая и математическая модели полёта",
+        "Метод сопряжённых конических сечений (Patched Conics), ОДУ переменной массы и задача Ламберта",
+        "Егор (тимлид, инженер-математик, инженер KSP)",
+        5,
+        "Егор: разбор трёх участков Patched Conics, уравнения выведения с атмосферой, задача Ламберта для эллиптических орбит Марса/Дюны и конечный импульс захвата.",
+    )
+    _add_picture_fit(s5, PLOTS_DIR / "diagram_mission_profile.png", 0.45, 1.22, 12.4, 3.85)
+    _add_hline(s5, 0.6, 5.18, 12.13, color=LINE, thickness_in=0.01)
+    _add_section_text(
+        s5, 0.6, 5.28, 3.9, 1.55,
+        "1. Выведение (2D ОДУ, RK4)",
+        ["dv/dt = −(μ/r³)r + (F/m)e_T − F_D/m", "dm/dt = −F / (I_уд(h)·g₀)"],
+        font_pt=10.8,
+    )
+    _add_section_text(
+        s5, 4.7, 5.28, 4.0, 1.55,
+        "2. Перелёт (Ламберт + уход)",
+        ["v₁, v₂ = Lambert(r₁(t₁), r₂(t₂), Δt)", "Δv_отл = √(v∞₁² + 2μ₁/r_p) − √(μ₁/r_p)"],
+        font_pt=10.8,
+    )
+    _add_section_text(
+        s5, 8.9, 5.28, 3.85, 1.55,
+        "3. Захват MOI / DOI (RK4)",
+        ["Δv_cap = √(v∞₂² + 2μ₂/r_p) − v_ell,p", "Интегрирование конечной тяги F(t)"],
+        font_pt=10.8,
+    )
 
-    # === Слайд 11: Установившаяся орбита Дюны ===
-    s11 = _new_slide(prs, "Выход на орбиту Дюны и геометрическое подобие с Марсом", "Совпадение формы орбиты (e ≈ 0,63, r_p ≈ 1,41 R_пл) и скорости с законом вис-вива", 11)
-    _add_picture_fit(s11, PLOTS_DIR / "compare_duna_orbit.png", 0.35, 1.22, 12.6, 4.15)
-    if has_ksp and ksp_err_df is not None and len(ksp_err_df) > 0:
-        _add_table_pptx(
-            s11, 0.55, 5.45, 12.2, 1.65,
-            ["Канал телеметрии KSP vs Python RK4", "Ед.", "MAE", "MaxAE", "RMSE", "Отн. ошибка"],
+    # === Слайд 6: Архитектура Python-ядра (Андрей Б.) ===
+    s6 = _new_slide(
+        prs,
+        "Реализация численного алгоритма на Python",
+        "Единый расчётный код для обеих планетных систем (Солнце и Кербол), 14 автотестов pytest",
+        "Андрей Б. (инженер-программист)",
+        6,
+        "Андрей Б.: структура пакета mariner9, реализация решателя уравнения Кеплера, универсального решателя Ламберта (функции Штумпфа), RK4 с проверкой сохранения энергии 4.9e-14 и модульных тестов.",
+    )
+    _add_table_clean(
+        s6, 0.6, 1.38, 7.8, 5.25,
+        ["Модуль", "Реализованные алгоритмы"],
+        [
+            ["constants.py", "Константы Земли, Марса, Кербина, Дюны, NASA 1971 и ступеней ракеты"],
+            ["physics.py", "Вис-вива, Гоман, Циолковский, угол эжекции β, Кеплер (10⁻¹²), Ламберт"],
+            ["model.py", "Численное интегрирование RK4: старт с Кербина, Земля→Марс, Кербин→Дюна"],
+            ["compare.py", "Сравнение Python / KSP / NASA, интерполяция, MAE / MaxAE / RMSE"],
+            ["plots.py, animate.py", "7 графиков/схем (240 dpi) и светлая 2D-анимация перелёта (GIF)"],
+            ["tests/*.py", "14 автотестов pytest (Кеплер, Ламберт, Циолковский, RK4, kRPC API)"],
+        ],
+        font_pt=10.2,
+    )
+    _add_vline(s6, 8.65, 1.38, 5.25)
+    _add_kpi(s6, 8.95, 1.45, 3.8, "4,9 × 10⁻¹⁴", "относительная ошибка сохранения\nэнергии RK4 (1600 шагов)", BLUE)
+    _add_kpi(s6, 8.95, 2.85, 3.8, "< 0,01 км", "точность попадания RK4 в расчётную\nточку встречи с планетой", BLUE)
+    _add_kpi(s6, 8.95, 4.25, 3.8, "3364 м/с", "расчётные затраты Δv выведения\n(остаток ст. 2 > 2550 м/с)", RED)
+    _add_kpi(s6, 8.95, 5.60, 3.8, "0,45 с", "время прогона всех 14 тестов\npytest на Python 3", INK)
+
+    # === Слайд 7: Численный расчёт Земля -> Марс 1971 (Андрей Б.) ===
+    s7 = _new_slide(
+        prs,
+        "Численный расчёт миссии NASA «Маринер-9» (1971)",
+        "Задача Ламберта + RK4 на исторических датах 30 мая — 14 ноября 1971 г. (167,1 сут)",
+        "Андрей Б. (инженер-программист)",
+        7,
+        "Андрей Б.: демонстрация расчётной траектории Земля–Марс 1971, расстояний, скорости и 15-минутного тормозного манёвра MOI с учётом убыли массы.",
+    )
+    _add_picture_fit(s7, PLOTS_DIR / "model_earth_mars_1971.png", 0.45, 1.22, 12.4, 5.60)
+
+    # === Слайд 8: kRPC-автопилот и выведение с Кербина (Тимофей) ===
+    s8 = _new_slide(
+        prs,
+        "Симуляция в KSP (kRPC): выведение на орбиту Кербина",
+        "Автоматический старт Mariner-9.craft: отделение 1-й ступени на 32,2 км, орбита 93,7 × 103,5 км",
+        "Тимофей (инженер-программист)",
+        8,
+        "Тимофей: работа kRPC-автопилота на выведении, решение проблемы раскачки двигателя Vector (gimbal 15% + нулевой угол атаки) и перенос ожидания окна старта на стартовый стол (100 000x).",
+    )
+    _add_picture_fit(s8, PLOTS_DIR / "compare_kerbin_ascent.png", 0.45, 1.25, 8.15, 5.55)
+    _add_picture_fit(s8, _shot("01_launch_pad"), 8.75, 1.30, 4.0, 2.55)
+    _add_section_text(
+        s8, 8.75, 4.02, 4.0, 2.75,
+        "Решённые задачи автопилота",
+        [
+            "Ограничение gimbal Vector до 15% + слежение за prograde убрали раскачку.",
+            "Перемотка к окну старта перенесена на стол (100 000× вместо 50× на орбите).",
+            "Циркуляризация: 1360,7 м/с (остаток 0,32 м/с), скорость 2247 м/с (+0,04% к РК4).",
+        ],
+        font_pt=10.6,
+    )
+
+    # === Слайд 9: Перелёт Кербин -> Дюна и захват DOI (Тимофей) ===
+    s9 = _new_slide(
+        prs,
+        "Перелёт Кербин → Дюна, коррекция TCM-1 и захват DOI",
+        "Автопоиск 3D-угла эжекции, отделение АМС с 4 СБ, коррекция 29,1 м/с и торможение Spark 805,5 м/с",
+        "Тимофей (инженер-программист)",
+        9,
+        "Тимофей: разбор этапов после опорной орбиты — импульс TDI 1097 м/с, отделение зонда (1182.5 кг) с раскрытием 4 СБ, коррекция TCM-1 (29.1 м/с) и торможение у Дюны (805.5 м/с).",
+    )
+    _add_picture_fit(s9, PLOTS_DIR / "model_kerbin_duna_trajectory.png", 0.45, 1.25, 8.15, 5.55)
+    _add_picture_fit(s9, _shot("03_mariner9_deployed"), 8.75, 1.30, 4.0, 2.55)
+    _add_section_text(
+        s9, 8.75, 4.02, 4.0, 2.75,
+        "Хронология автополёта в KSP",
+        [
+            "TDI 2-й ступенью Skipper: 1097,0 м/с (остаток 0,41 м/с), фаза 35,5°.",
+            "Отделение АМС: масса 1182,5 кг, раскрыто 4 панели СБ, запас 1725 м/с.",
+            "TCM-1: 29,1 м/с (10,7 кг топл.) вывел подлёт к Дюне на безопасный перицентр.",
+            "DOI двигателем Spark: 805,5 м/с (49,5 с, 265,2 кг топл.) → орбита Дюны.",
+        ],
+        font_pt=10.4,
+    )
+
+    # === Слайд 10: Орбита Дюны и погрешности KSP vs Python (Андрей П.) ===
+    s10 = _new_slide(
+        prs,
+        "Орбита Дюны и оценка погрешностей (KSP vs Python RK4)",
+        "Установившаяся орбита 229,9 × 1687,2 км (e = 0,570, T = 4,60 ч, i = 72,8°), масса 906,6 кг",
+        "Андрей П. (аналитик)",
+        10,
+        "Андрей П.: анализ графиков орбиты Дюны и таблицы поточечных погрешностей MAE/MaxAE/RMSE — на перелёте 0.14%, на орбите Дюны 0.000 м/с по закону вис-вива.",
+    )
+    _add_picture_fit(s10, PLOTS_DIR / "compare_duna_orbit.png", 0.45, 1.22, 12.4, 3.65)
+    if ksp_err_df is not None and len(ksp_err_df) > 0:
+        _add_table_clean(
+            s10, 0.6, 5.02, 12.13, 1.80,
+            ["Канал сравнения телеметрии", "Ед.", "MAE", "MaxAE", "RMSE", "Отн. ошибка"],
             [
                 [
                     str(r["Канал_сравнения"]),
@@ -433,49 +507,62 @@ def build_presentation() -> Path:
                     f"{r['RMSE']:.3f}",
                     f"{r['Отн_ошибка_%']:.3f}%",
                 ]
-                for _, r in ksp_err_df.head(4).iterrows()
+                for _, r in ksp_err_df.iloc[[0, 3, 4, 5]].iterrows()
             ],
-            font_pt=9.0,
-        )
-    else:
-        _add_card(
-            s11, 0.55, 5.5, 12.2, 1.45,
-            "Совпадение геометрии орбит",
-            ["Целевая эллиптическая орбита Дюны (130 × 1680 км, e = 0,632) в безразмерных координатах (X/R_пл, Y/R_пл) точно накладывается на историческую орбиту Mariner 9 вокруг Марса (1398 × 17 916 км, e = 0,633)."],
-            accent=BLUE,
+            font_pt=9.6,
         )
 
-    # === Слайд 12: Доказательство подобия и сводное сравнение ===
-    s12 = _new_slide(prs, "Сводное сравнение: NASA 1971 ↔ Python RK4 ↔ KSP", "Количественное доказательство физического подобия виртуальной модели и реальной миссии", 12)
-    _add_picture_fit(s12, PLOTS_DIR / "compare_nasa_vs_ksp_similarity.png", 0.35, 1.22, 12.6, 4.0)
+    # === Слайд 11: Верификация против NASA 1971 и подобие (Андрей П.) ===
+    s11 = _new_slide(
+        prs,
+        "Сравнение с реальным запуском NASA (1971) и подобие миссий",
+        "Совпадение модели с данными NASA (0,06–0,40%) и безразмерных критериев KSP с Марсом",
+        "Андрей П. (аналитик)",
+        11,
+        "Андрей П.: сопоставление Python с NASA 1971 (C3, TMI, путь, топливо MOI, период) и доказательство физического подобия через безразмерные параметры a2/a1, T_пер/T_H, r_a/R_пл и m_топл/m0.",
+    )
+    _add_picture_fit(s11, PLOTS_DIR / "compare_nasa_vs_ksp_similarity.png", 0.45, 1.22, 12.4, 3.85)
     if sim_df is not None:
-        _add_table_pptx(
-            s12, 0.55, 5.3, 12.2, 1.85,
+        _add_table_clean(
+            s11, 0.6, 5.18, 12.13, 1.65,
             list(sim_df.columns),
-            [[str(v) for v in row] for _, row in sim_df.head(5).iterrows()],
-            font_pt=8.8,
+            [[str(v) for v in row] for _, row in sim_df.iloc[[0, 2, 3, 5, 7]].iterrows()],
+            font_pt=9.2,
         )
 
-    # === Слайд 13: Итоги и выводы ===
-    s13 = _new_slide(prs, "Итоги и выводы проекта", "Все задачи выполнены: модель, код, симуляция KSP, верификация, отчёт и видео", 13)
-    conclusions = [
-        "Изучена конструкция и хронология АМС NASA «Маринер-9» (1971) — первого искусственного спутника Марса.",
-        "Составлена физико-математическая модель выведения, межпланетного перелёта (задача Ламберта + RK4) и конечного тормозного захвата; код на Python покрыт 14 тестами pytest.",
-        "Расчёт реального перелёта Земля → Марс (1971) совпал с данными NASA по C₃, Δv_TMI, длине пути, топливу MOI и периоду орбиты с точностью 0,1% – 0,4%.",
-        "В KSP 1.12.5 с моделью Mariner-9.craft (21 деталь stock) и kRPC-автопилотом выполнен полный автополёт Кербин → Дюна: отделение АМС (1182,5 кг), раскрытие 4 СБ, TCM-1 (29,1 м/с) и захват на орбиту 229,9 × 1687,2 км (e = 0,570, i = 72,8°).",
-        "Погрешности KSP vs Python RK4 на перелёте: r_⊙ MAE = 0,141%, скорость MAE = 0,138%, конечная масса −0,17%, орбита Дюны vs вис-вива = 0,000 м/с; подготовлены отчёт DOCX, презентация PPTX, анимация GIF и видео KSP HD 720p.",
-    ]
-    _add_card(s13, 0.75, 1.4, 11.8, 4.45, "Основные результаты работы", conclusions, accent=TEAL)
-
-    tb_end = s13.shapes.add_textbox(Inches(0.75), Inches(6.15), Inches(11.8), Inches(0.65))
-    pe = tb_end.text_frame.paragraphs[0]
-    pe.alignment = PP_ALIGN.CENTER
-    re_ = pe.add_run()
-    re_.text = "Спасибо за внимание! Готов ответить на вопросы."
-    re_.font.name = "Calibri"
-    re_.font.size = Pt(22)
-    re_.font.bold = True
-    re_.font.color.rgb = NAVY
+    # === Слайд 12: Итоги и вклад команды (Егор / вся команда) ===
+    s12 = _new_slide(
+        prs,
+        "Итоги работы",
+        "Подтверждение расчётов на реальной телеметрии KSP и исторических данных NASA",
+        "Егор и вся команда",
+        12,
+        "Егор: подведение количественных итогов по всем 6 задачам проекта и ответы на вопросы комиссии.",
+    )
+    _add_section_text(
+        s12, 0.6, 1.40, 6.9, 5.2,
+        "Основные количественные результаты",
+        [
+            "Численная модель (Ламберт + RK4) воспроизвела исторический полёт NASA «Маринер-9» с точностью 0,06–0,40% по C₃, Δv_TMI, длине пути (399,5 vs 398 млн км), расходу топлива MOI (417,8 vs 417 кг) и периоду орбиты.",
+            "На модели Mariner-9.craft в KSP выполнен полностью автоматический перелёт Кербин → Дюна с отделением АМС (1182,5 кг), раскрытием 4 СБ, коррекцией TCM-1 и захватом на орбиту 229,9 × 1687,2 км (i = 72,8°).",
+            "Расхождение RK4 и телеметрии KSP на перелёте: 0,141% по расстоянию до Солнца и 0,138% по скорости; конечная масса зонда совпала до 0,17%; скорость на орбите Дюны совпала с законом вис-вива (MAE = 0,000 м/с).",
+            "Доказано безразмерное подобие миссий: a₂/a₁ (1,5237 и 1,5240), траектория 1-го типа T_пер/T_H (0,645 и 0,637), безразмерный апоцентр r_a/R_пл (6,275 и 6,273).",
+        ],
+        font_pt=11.8,
+    )
+    _add_vline(s12, 7.75, 1.40, 5.2)
+    _add_section_text(
+        s12, 8.05, 1.40, 4.7, 5.2,
+        "Подготовленные материалы",
+        [
+            "Репозиторий GitHub (deverdum/mariner9): код Python, 14 тестов pytest, модель Mariner-9.craft.",
+            "Телеметрия KSP и модели (13 CSV/JSON файлов) + 5 сводных таблиц погрешностей.",
+            "7 инженерных графиков/схем и 5 кадров реального прогона в KSP.",
+            "Светлая 2D-анимация перелёта (GIF) и полная запись полёта в KSP (HD 720p MP4).",
+            "Отчёт DOCX и презентация PPTX с распределением вклада 4 участников.",
+        ],
+        font_pt=11.6,
+    )
 
     PPTX_PATH.parent.mkdir(parents=True, exist_ok=True)
     prs.save(str(PPTX_PATH))
