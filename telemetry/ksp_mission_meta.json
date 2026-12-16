@@ -1,0 +1,88 @@
+{
+  "ascent": {
+    "liftoff_ut": 24981394.840442017,
+    "liftoff_mass_kg": 63229.71875,
+    "stage1_sep_time_s": 100.43999775499105,
+    "stage1_sep_altitude_m": 32236.36209045432,
+    "fairing_sep_time_s": 150.11999664455652,
+    "meco_time_s": 109.61999754980206,
+    "circ_delta_v_m_s": 1360.669597334891,
+    "parking_periapsis_m": 93700.31593252171,
+    "parking_apoapsis_m": 103467.89582868211,
+    "parking_eccentricity": 0.006990983486410587,
+    "parking_speed_m_s": 2246.979748973904,
+    "parking_mass_kg": 13196.08203125
+  },
+  "transfer_plan": {
+    "departure_ut": 24983018.204588663,
+    "departure_phase_deg": 35.502179813683306,
+    "transfer_dv_m_s": 1097.0270464114456,
+    "transfer_prograde_m_s": 1094.6617470973488,
+    "transfer_normal_m_s": 72.00000000000003,
+    "predicted_duna_periapsis_m": 3180439.4716004184,
+    "has_duna_encounter": 1.0
+  },
+  "tdi_burn": {
+    "planned_dv_m_s": 1097.0270464114456,
+    "remaining_dv_m_s": 0.40956609625429613,
+    "burn_start_ut": 24983008.879361656,
+    "burn_end_ut": 24983037.77936101,
+    "burn_duration_s": 28.899999354034662,
+    "estimated_duration_s": 18.794882662389366,
+    "mass_before_kg": 13195.833984375,
+    "mass_after_kg": 8910.2705078125,
+    "fuel_used_kg": 4285.5634765625
+  },
+  "probe_separation": {
+    "mass_before_sep_kg": 8910.2705078125,
+    "mass_after_sep_kg": 1182.5,
+    "panels_deployed": 4,
+    "probe_thrust_n": 20000.0,
+    "probe_isp_s": 320.0
+  },
+  "tcm1": {
+    "tcm_ut": 25895142.644916397,
+    "tcm_dv_m_s": 29.08451993758879,
+    "tcm_predicted_periapsis_m": 139163.24615677522,
+    "planned_dv_m_s": 29.08451993758879,
+    "remaining_dv_m_s": 0.4330638563535967,
+    "burn_start_ut": 25895141.88632186,
+    "burn_end_ut": 25895151.066321656,
+    "burn_duration_s": 9.17999979481101,
+    "estimated_duration_s": 1.711677977765015,
+    "mass_before_kg": 1182.5,
+    "mass_after_kg": 1171.752685546875,
+    "fuel_used_kg": 10.747314453125
+  },
+  "duna_soi_entry_ut": 29139037.615175147,
+  "transfer_duration_s": 4155999.835814137,
+  "transfer_duration_days": 48.10184995155251,
+  "capture_plan": {
+    "capture_node_ut": 29173295.28786731,
+    "capture_planned_dv_m_s": 805.5263007158233,
+    "approach_periapsis_m": 229931.7241989388,
+    "approach_eccentricity": 4.478482881176133,
+    "approach_sma_m": -158095.2797482211
+  },
+  "capture_burn": {
+    "planned_dv_m_s": 805.5263061523438,
+    "remaining_dv_m_s": 0.3795215040820173,
+    "burn_start_ut": 29173274.493182205,
+    "burn_end_ut": 29173323.9731811,
+    "burn_duration_s": 49.479998894035816,
+    "estimated_duration_s": 41.62315583143265,
+    "mass_before_kg": 1171.7451171875,
+    "mass_after_kg": 906.5631713867188,
+    "fuel_used_kg": 265.18194580078125
+  },
+  "duna_orbit": {
+    "duna_periapsis_m": 229937.05432619585,
+    "duna_apoapsis_m": 1687219.9766924295,
+    "duna_semi_major_axis_m": 1278578.5155093127,
+    "duna_eccentricity": 0.5698840175590372,
+    "duna_inclination_deg": 72.81947972996603,
+    "duna_period_s": 16547.25098188367,
+    "duna_period_hours": 4.596458606078797,
+    "duna_final_mass_kg": 906.5555419921875
+  }
+}
