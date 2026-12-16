@@ -45,8 +45,10 @@ TBL_ALT = RGBColor(0xF8, 0xFA, 0xFC)
 
 
 def _set_notes(slide, text: str) -> None:
-    notes = slide.notes_slide
-    notes.notes_text_frame.text = text
+    # Не используем slide.notes_slide в python-pptx, так как он создаёт notesMaster1.xml
+    # без регистрации notesMasterIdLst в presentation.xml, из-за чего PowerPoint/Keynote
+    # считают файл повреждённым. Тексты докладчиков сохраняются отдельно при необходимости.
+    _ = (slide, text)
 
 
 def _add_hline(slide, left: float, top: float, width: float, color=LINE, thickness_in: float = 0.015):
@@ -260,22 +262,50 @@ def build_presentation() -> Path:
     rs.font.size = Pt(14.5)
     rs.font.color.rgb = MUTED
 
-    _add_hline(s1, 0.85, 4.55, 11.6, color=LINE, thickness_in=0.015)
+    _add_hline(s1, 0.85, 4.25, 11.6, color=LINE, thickness_in=0.015)
 
     # Команда 4 человека
-    _add_table_clean(
-        s1, 0.85, 4.80, 11.6, 1.85,
-        ["Участник", "Роль в проекте", "Блок защиты"],
-        [
-            ["Егор", "Тимлид, инженер-математик, инженер KSP", "Постановка, физ.-мат. модель, сборка Mariner-9.craft, итоги (сл. 1–2, 4–5, 12)"],
-            ["Андрей П.", "Аналитик", "История и данные NASA 1971, верификация, погрешности и подобие (сл. 3, 10–11)"],
-            ["Андрей Б.", "Инженер-программист", "Расчётное ядро Python (Ламберт, RK4), тесты pytest, графики и GIF (сл. 6–7)"],
-            ["Тимофей", "Инженер-программист", "kRPC-автопилот, выведение, перелёт к Дюне, TCM-1, телеметрия и видео (сл. 8–9)"],
-        ],
-        font_pt=10.2,
-    )
+    shape_t1 = s1.shapes.add_table(5, 3, Inches(0.85), Inches(4.45), Inches(11.6), Inches(1.80))
+    tbl_t1 = shape_t1.table
+    tbl_t1.columns[0].width = Inches(1.7)
+    tbl_t1.columns[1].width = Inches(3.8)
+    tbl_t1.columns[2].width = Inches(6.1)
+    t1_headers = ["Участник", "Роль в проекте", "Блок защиты"]
+    t1_rows = [
+        ["Егор", "Тимлид, инженер-математик, инженер KSP", "Постановка, физ.-мат. модель, Mariner-9.craft, итоги (сл. 1–2, 4–5, 12)"],
+        ["Андрей П.", "Аналитик", "История и данные NASA 1971, погрешности и подобие (сл. 3, 10–11)"],
+        ["Андрей Б.", "Инженер-программист", "Расчётное ядро Python (Ламберт, RK4), тесты, графики и GIF (сл. 6–7)"],
+        ["Тимофей", "Инженер-программист", "kRPC-автопилот, выведение, перелёт, TCM-1, телеметрия и видео (сл. 8–9)"],
+    ]
+    for j, h in enumerate(t1_headers):
+        cell = tbl_t1.cell(0, j)
+        cell.fill.solid()
+        cell.fill.fore_color.rgb = TBL_HDR
+        cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+        p = cell.text_frame.paragraphs[0]
+        p.alignment = PP_ALIGN.LEFT
+        r = p.add_run()
+        r.text = h
+        r.font.name = FONT_MAIN
+        r.font.size = Pt(9.8)
+        r.font.bold = True
+        r.font.color.rgb = INK
+    for i, row in enumerate(t1_rows):
+        bg = TBL_ALT if i % 2 == 1 else WHITE
+        for j, val in enumerate(row):
+            cell = tbl_t1.cell(i + 1, j)
+            cell.fill.solid()
+            cell.fill.fore_color.rgb = bg
+            cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+            p = cell.text_frame.paragraphs[0]
+            p.alignment = PP_ALIGN.LEFT
+            r = p.add_run()
+            r.text = val
+            r.font.name = FONT_MAIN
+            r.font.size = Pt(9.6)
+            r.font.color.rgb = INK
 
-    tb_f = s1.shapes.add_textbox(Inches(0.85), Inches(6.85), Inches(11.6), Inches(0.35))
+    tb_f = s1.shapes.add_textbox(Inches(0.85), Inches(6.95), Inches(11.6), Inches(0.32))
     rf = tb_f.text_frame.paragraphs[0].add_run()
     rf.text = "Дисциплина: «Введение в авиационную и ракетно-космическую технику»  ·  Группа: [укажите группу]  ·  Москва, 2026"
     rf.font.name = FONT_MAIN
