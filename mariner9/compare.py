@@ -1,10 +1,9 @@
-"""Сравнение результатов математической модели (Python RK4), телеметрии KSP и реальных данных NASA (1971).
+"""Честное сравнение математической модели Python (Кербин → Дюна) и телеметрии KSP.
 
-Рассчитывает:
-  1. Верификацию модели Земля → Марс 1971 против исторических данных NASA «Маринер-9».
-  2. Таблицу безразмерного физического подобия (Земля–Марс ↔ Кербин–Дюна ↔ KSP).
-  3. Сравнение модели Кербин → Дюна с реальной телеметрией KSP (этапы выведения, перелёта,
-     тормозного манёвра DOI и установившейся орбиты Дюны) с расчётом MAE, MaxAE и RMSE.
+Реальная миссия NASA «Маринер-9» (1971) используется исключительно как исторический
+ориентир постановки задачи и логики этапов; прямое численное сравнение абсолютных величин
+между Солнечной системой и системой Кербол (масштаб ~1:10, отсутствие деградации орбиты в KSP)
+не выполняется.
 """
 
 from __future__ import annotations
@@ -21,22 +20,26 @@ import pandas as pd
 from .constants import (
     DAY_S,
     DUNA,
-    EARTH,
     KERBIN,
-    KERBOL_MU,
-    MARS,
     NASA_REF,
+    STAGE_2_CENTAUR,
     STAGE_PROBE,
-    SUN_MU,
 )
 from .model import (
     AscentSimulationResult,
+    DeorbitSimulationResult,
     InterplanetaryMissionResult,
-    simulate_earth_mars_1971,
+    compute_tsiolkovsky_stage_budget,
+    deorbit_parametric_table,
+    simulate_duna_deorbit,
     simulate_kerbin_ascent,
     simulate_kerbin_duna,
 )
-from .physics import vis_viva_speed
+from .physics import (
+    parabolic_ascent_altitude,
+    propellant_mass_for_delta_v,
+    vis_viva_speed,
+)
 
 
 @dataclass
@@ -52,10 +55,11 @@ class ChannelError:
 @dataclass
 class FullComparisonReport:
     ascent_model: AscentSimulationResult
-    earth_mars_model: InterplanetaryMissionResult
     kerbin_duna_model: InterplanetaryMissionResult
-    nasa_table: pd.DataFrame
-    similarity_table: pd.DataFrame
+    deorbit_model: DeorbitSimulationResult
+    tsiolkovsky_budget_table: pd.DataFrame
+    deorbit_table: pd.DataFrame
+    nasa_orientation_table: pd.DataFrame
     has_ksp: bool
     ksp_meta: dict[str, Any] | None = None
     ksp_ascent_df: pd.DataFrame | None = None
@@ -64,6 +68,7 @@ class FullComparisonReport:
     ksp_duna_orbit_df: pd.DataFrame | None = None
     ksp_summary_table: pd.DataFrame | None = None
     ksp_error_table: pd.DataFrame | None = None
+    tsiolkovsky_burns_table: pd.DataFrame | None = None
 
 
 def _rel_diff_pct(actual: float, ref: float) -> float:
@@ -88,93 +93,93 @@ def _compute_channel_error(name: str, unit: str, ref: np.ndarray, measured: np.n
     )
 
 
-def build_nasa_comparison_table(em: InterplanetaryMissionResult) -> pd.DataFrame:
-    """Сводная таблица сравнения модели Python (RK4 + Ламберт) и реальных данных NASA Mariner 9 (1971)."""
+def build_nasa_orientation_table() -> pd.DataFrame:
+    """Исторический ориентир миссии NASA «Маринер-9» (1971) — логика этапов без некорректного прямого сравнения."""
     rows = [
-        ("Длительность перелёта", "сут", NASA_REF.transfer_days, em.transfer_time_days),
-        ("Характеристическая энергия C₃", "км²/с²", NASA_REF.c3_km2_s2, em.c3_km2_s2),
-        ("Избыток скорости отлёта v∞₁", "м/с", NASA_REF.v_inf_launch_m_s, em.v_inf_dep_m_s),
-        ("Импульс отлёта с орбиты Δv_TMI", "м/с", NASA_REF.delta_v_tmi_m_s, em.delta_v_departure_m_s),
-        ("Гелиоцентрический путь", "млн км", NASA_REF.heliocentric_distance_km / 1e6, em.heliocentric_path_km / 1e6),
-        ("Избыток скорости у Марса v∞₂", "м/с", NASA_REF.v_inf_arrival_m_s, em.v_inf_arr_m_s),
-        ("Тормозной импульс Δv_MOI", "м/с", NASA_REF.moi_delta_v_m_s, em.capture_delta_v_finite_m_s),
-        ("Длительность работы ДУ (MOI)", "с", NASA_REF.moi_burn_duration_s, em.capture_burn_duration_s),
-        ("Расход топлива на захват", "кг", NASA_REF.moi_fuel_used_kg, em.probe_fuel_used_kg),
-        ("Перицентр орбиты захвата h_p", "км", NASA_REF.capture_periapsis_km, em.capture_periapsis_m / 1000.0),
-        ("Апоцентр орбиты захвата h_a", "км", NASA_REF.capture_apoapsis_km, em.capture_apoapsis_m / 1000.0),
-        ("Эксцентриситет орбиты захвата e", "—", NASA_REF.capture_eccentricity, em.capture_eccentricity),
-        ("Период орбиты захвата T", "ч", NASA_REF.capture_period_hours, em.capture_period_hours),
+        ("1. Старт и выведение", "Atlas SLV-3C / Centaur D, 30.05.1971, опорная орбита ~185 км", "Mariner-9.craft (Vector + Skipper), выход по параболе на 100 км"),
+        ("2. Отлёт к планете", "Разгон блоком Centaur, переход на гелиоцентрическую дугу (тип I)", "Разгон 2-й ступенью Skipper (TDI = 1097 м/с), дуга типа I"),
+        ("3. Конфигурация АМС", "Отделение зонда (997,9 кг, 44% топл.), раскрытие 4 панелей СБ", "Отделение зонда (1182,5 кг, 42,3% топл.), раскрытие 4 панелей СБ"),
+        ("4. Коррекция курса", "TCM-1 5 июня 1971 (Δv = 6,73 м/с) для уточнения подлёта", "TCM-1 в SOI Солнца (Δv = 29,1 м/с) для выставления перицентра"),
+        ("5. Орбитальный захват", "MOI 14.11.1971, вытянутый эллипс (e = 0,633, i = 64,4°)", "DOI двигателем Spark, вытянутый эллипс (e = 0,570, i = 72,8°)"),
+        ("6. Окончание миссии", "Естественная деградация орбиты за десятилетия (атмосфера, J₂)", "В KSP деградации нет → активный сход в апоцентре по формуле схода"),
     ]
-    data = []
-    for param, unit, nasa_val, mod_val in rows:
-        err = _rel_diff_pct(mod_val, nasa_val)
-        data.append(
+    return pd.DataFrame(rows, columns=["Этап миссии", "Исторический ориентир (NASA 1971)", "Реализация в модели и KSP (Кербин → Дюна)"])
+
+
+def _extract_ksp_downrange(ka_df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Восстанавливает горизонтальную дальность x(t) и высоту h(t) до апоцентра по телеметрии KSP."""
+    t = ka_df["ut"].to_numpy(dtype=float) - float(ka_df["ut"].iloc[0])
+    h = ka_df["altitude_m"].to_numpy(dtype=float)
+    v_srf = ka_df["surface_speed_m_s"].to_numpy(dtype=float)
+    idx_apo = int(np.argmax(h))
+    t = t[: idx_apo + 1]
+    h = h[: idx_apo + 1]
+    v_srf = v_srf[: idx_apo + 1]
+
+    dt = np.diff(t, prepend=0.0)
+    dt[0] = 0.0
+    dh_dt = np.gradient(h, np.maximum(t, 1e-6)) if len(t) > 2 else np.zeros_like(h)
+    v_horiz = np.sqrt(np.maximum(0.0, v_srf**2 - dh_dt**2))
+    x = np.cumsum(v_horiz * dt)
+    return t, x, h
+
+
+def _build_tsiolkovsky_burns_check(ksp_meta: dict[str, Any], ka_df: pd.DataFrame | None) -> pd.DataFrame:
+    """Прямая проверка формулы Циолковского на реальных манёврах, записанных в KSP."""
+    rows = []
+
+    # 1. Циркуляризация (Skipper, Isp = 320 с)
+    if "ascent" in ksp_meta and ka_df is not None and "phase" in ka_df.columns:
+        circ_rows = ka_df[ka_df["phase"] == "CIRCULARIZE"]
+        if len(circ_rows) >= 2:
+            m0 = float(circ_rows["mass_kg"].iloc[0])
+            mf = float(circ_rows["mass_kg"].iloc[-1])
+            dv = float(ksp_meta["ascent"]["circ_delta_v_m_s"])
+            fuel_calc = propellant_mass_for_delta_v(dv, STAGE_2_CENTAUR.isp_vac_s, m0)
+            fuel_ksp = m0 - mf
+            rows.append(("Циркуляризация у Кербина (Skipper)", dv, STAGE_2_CENTAUR.isp_vac_s, m0, fuel_calc, fuel_ksp))
+
+    # 2. Разгон к Дюне TDI (Skipper, Isp = 320 с)
+    if "tdi_burn" in ksp_meta:
+        b = ksp_meta["tdi_burn"]
+        m0 = float(b["mass_before_kg"])
+        dv = float(b["planned_dv_m_s"]) - float(b.get("remaining_dv_m_s", 0.0))
+        fuel_calc = propellant_mass_for_delta_v(dv, STAGE_2_CENTAUR.isp_vac_s, m0)
+        fuel_ksp = float(b["fuel_used_kg"])
+        rows.append(("Уход к Дюне TDI (Skipper)", dv, STAGE_2_CENTAUR.isp_vac_s, m0, fuel_calc, fuel_ksp))
+
+    # 3. Коррекция TCM-1 (Spark, Isp = 320 с)
+    if "tcm1" in ksp_meta and "mass_before_kg" in ksp_meta["tcm1"]:
+        b = ksp_meta["tcm1"]
+        m0 = float(b["mass_before_kg"])
+        dv = float(b["planned_dv_m_s"]) - float(b.get("remaining_dv_m_s", 0.0))
+        fuel_calc = propellant_mass_for_delta_v(dv, STAGE_PROBE.isp_vac_s, m0)
+        fuel_ksp = float(b["fuel_used_kg"])
+        rows.append(("Коррекция курса TCM-1 (Spark)", dv, STAGE_PROBE.isp_vac_s, m0, fuel_calc, fuel_ksp))
+
+    # 4. Захват у Дюны DOI (Spark, Isp = 320 с)
+    if "capture_burn" in ksp_meta:
+        b = ksp_meta["capture_burn"]
+        m0 = float(b["mass_before_kg"])
+        dv = float(b["planned_dv_m_s"]) - float(b.get("remaining_dv_m_s", 0.0))
+        fuel_calc = propellant_mass_for_delta_v(dv, STAGE_PROBE.isp_vac_s, m0)
+        fuel_ksp = float(b["fuel_used_kg"])
+        rows.append(("Торможение у Дюны DOI (Spark)", dv, STAGE_PROBE.isp_vac_s, m0, fuel_calc, fuel_ksp))
+
+    return pd.DataFrame(
+        [
             {
-                "Параметр": param,
-                "Ед.": unit,
-                "NASA_1971": round(nasa_val, 4),
-                "Модель_Python": round(mod_val, 4),
-                "Отклонение_%": round(err, 2),
+                "Манёвр": name,
+                "Δv_м_с": round(dv, 1),
+                "Isp_с": round(isp, 0),
+                "m0_кг": round(m0, 1),
+                "Топливо_Циолк_кг": round(fc, 2),
+                "Топливо_KSP_кг": round(fk, 2),
+                "Отклонение_%": round(_rel_diff_pct(fk, fc), 2),
             }
-        )
-    return pd.DataFrame(data)
-
-
-def build_similarity_table(
-    em: InterplanetaryMissionResult,
-    kd: InterplanetaryMissionResult,
-    ksp_meta: dict[str, Any] | None = None,
-) -> pd.DataFrame:
-    """Безразмерные критерии физического подобия между NASA 1971, Python (Кербин–Дюна) и KSP."""
-    ratio_solar = MARS.semi_major_axis_m / EARTH.semi_major_axis_m
-    ratio_ksp = DUNA.semi_major_axis_m / KERBIN.semi_major_axis_m
-
-    v1_mars = math.sqrt(MARS.mu / MARS.radius_m)
-    v1_duna = math.sqrt(DUNA.mu / DUNA.radius_m)
-
-    rp_ratio_nasa = (MARS.radius_m + NASA_REF.capture_periapsis_km * 1000.0) / MARS.radius_m
-    ra_ratio_nasa = (MARS.radius_m + NASA_REF.capture_apoapsis_km * 1000.0) / MARS.radius_m
-
-    rp_ratio_kd = (DUNA.radius_m + kd.capture_periapsis_m) / DUNA.radius_m
-    ra_ratio_kd = (DUNA.radius_m + kd.capture_apoapsis_m) / DUNA.radius_m
-
-    fuel_frac_nasa = NASA_REF.propellant_mass_kg / NASA_REF.wet_mass_kg
-    fuel_frac_ksp_craft = STAGE_PROBE.propellant_mass_kg / (STAGE_PROBE.dry_mass_kg + STAGE_PROBE.propellant_mass_kg)
-
-    ksp_rp_ratio = float("nan")
-    ksp_ra_ratio = float("nan")
-    ksp_ecc = float("nan")
-    ksp_inc = float("nan")
-    ksp_dv_norm = float("nan")
-    ksp_phase = float("nan")
-    ksp_tof_ratio = float("nan")
-    if ksp_meta and "duna_orbit" in ksp_meta:
-        d_orb = ksp_meta["duna_orbit"]
-        ksp_rp_ratio = (DUNA.radius_m + float(d_orb["duna_periapsis_m"])) / DUNA.radius_m
-        ksp_ra_ratio = (DUNA.radius_m + float(d_orb["duna_apoapsis_m"])) / DUNA.radius_m
-        ksp_ecc = float(d_orb["duna_eccentricity"])
-        ksp_inc = float(d_orb.get("duna_inclination_deg", float("nan")))
-        if "capture_burn" in ksp_meta:
-            ksp_dv_norm = float(ksp_meta["capture_burn"]["planned_dv_m_s"]) / v1_duna
-        if "transfer_plan" in ksp_meta:
-            ksp_phase = float(ksp_meta["transfer_plan"]["departure_phase_deg"])
-        if "transfer_duration_days" in ksp_meta:
-            ksp_tof_ratio = float(ksp_meta["transfer_duration_days"]) / kd.hohmann_transfer_days
-
-    em_tof_ratio = em.transfer_time_days / em.hohmann_transfer_days
-    kd_tof_ratio = kd.transfer_time_days / kd.hohmann_transfer_days
-
-    rows = [
-        ("Отношение орбит планет a₂ / a₁", f"{ratio_solar:.4f}", f"{ratio_ksp:.4f}", f"{ratio_ksp:.4f}" if ksp_meta else "—"),
-        ("Гомановский фазовый угол φ_H, град", f"{em.hohmann_phase_angle_deg:.2f}°", f"{kd.hohmann_phase_angle_deg:.2f}°", f"{kd.hohmann_phase_angle_deg:.2f}°" if ksp_meta else "—"),
-        ("Тип I перелёта (T_перел / T_Гомана)", f"{em_tof_ratio:.3f}", f"{kd_tof_ratio:.3f}", f"{ksp_tof_ratio:.3f}" if math.isfinite(ksp_tof_ratio) else "—"),
-        ("Доля топлива АМС m_топл / m₀", f"{fuel_frac_nasa:.3f}", f"{fuel_frac_ksp_craft:.3f}", f"{fuel_frac_ksp_craft:.3f}" if ksp_meta else "—"),
-        ("Безразмерный перицентр r_p / R_пл", f"{rp_ratio_nasa:.3f}", f"{rp_ratio_kd:.3f}", f"{ksp_rp_ratio:.3f}" if math.isfinite(ksp_rp_ratio) else "—"),
-        ("Безразмерный апоцентр r_a / R_пл", f"{ra_ratio_nasa:.3f}", f"{ra_ratio_kd:.3f}", f"{ksp_ra_ratio:.3f}" if math.isfinite(ksp_ra_ratio) else "—"),
-        ("Эксцентриситет орбиты захвата e", f"{NASA_REF.capture_eccentricity:.4f}", f"{kd.capture_eccentricity:.4f}", f"{ksp_ecc:.4f}" if math.isfinite(ksp_ecc) else "—"),
-        ("Наклонение орбиты захвата i, град", f"{NASA_REF.capture_inclination_deg:.1f}°", "—", f"{ksp_inc:.1f}°" if math.isfinite(ksp_inc) else "—"),
-    ]
-    return pd.DataFrame(rows, columns=["Критерий подобия", "NASA 1971 (Марс)", "Модель Python (Дюна)", "Эксперимент KSP (Дюна)"])
+            for name, dv, isp, m0, fc, fk in rows
+        ]
+    )
 
 
 def _compare_ksp_telemetry(
@@ -182,7 +187,7 @@ def _compare_ksp_telemetry(
     ascent_model: AscentSimulationResult,
     kd_model: InterplanetaryMissionResult,
     ksp_meta: dict[str, Any],
-) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.DataFrame | None], InterplanetaryMissionResult]:
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, pd.DataFrame | None], InterplanetaryMissionResult]:
     tel_dir = root_dir / "telemetry"
     dfs: dict[str, pd.DataFrame | None] = {}
     for key, fname in (
@@ -194,7 +199,7 @@ def _compare_ksp_telemetry(
         p = tel_dir / fname
         dfs[key] = pd.read_csv(p) if p.exists() else None
 
-    # Пересчитываем Python-модель Кербин → Дюна для фактического окна KSP (честное сравнение 1-к-1!)
+    # Пересчитываем Python-модель Кербин → Дюна для фактического окна KSP
     kd_matched = kd_model
     if "tdi_burn" in ksp_meta and "duna_soi_entry_ut" in ksp_meta and "duna_orbit" in ksp_meta:
         dep_ut = float(ksp_meta["tdi_burn"]["burn_end_ut"])
@@ -214,7 +219,6 @@ def _compare_ksp_telemetry(
             except Exception:
                 kd_matched = kd_model
 
-    # Сводная таблица ключевых событий миссии (Модель Python vs KSP)
     summary_rows = []
     if "ascent" in ksp_meta:
         ka = ksp_meta["ascent"]
@@ -222,25 +226,20 @@ def _compare_ksp_telemetry(
             [
                 ("Стартовая масса ракеты m₀", "кг", ascent_model.liftoff_mass_kg, float(ka["liftoff_mass_kg"])),
                 ("Опорная орбита Кербина (апоцентр)", "км", ascent_model.final_apoapsis_m / 1000.0, float(ka["parking_apoapsis_m"]) / 1000.0),
-                ("Скорость на опорной орбите Кербина", "м/с", ascent_model.final_orbital_speed_m_s, float(ka["parking_speed_m_s"])),
-                ("Масса на опорной орбите Кербина", "кг", ascent_model.orbit_mass_kg, float(ka["parking_mass_kg"])),
+                ("Скорость на опорной орбите (вис-вива)", "м/с", ascent_model.final_orbital_speed_m_s, float(ka["parking_speed_m_s"])),
+                ("Импульс циркуляризации Δv_circ", "м/с", ascent_model.circ_delta_v_m_s, float(ka["circ_delta_v_m_s"])),
             ]
         )
     if "tdi_burn" in ksp_meta:
         summary_rows.append(
-            ("Импульс отлёта к Дюне Δv_TDI", "м/с", kd_matched.delta_v_departure_m_s, float(ksp_meta["tdi_burn"]["planned_dv_m_s"]))
-        )
-    if "transfer_duration_days" in ksp_meta:
-        summary_rows.append(
-            ("Время перелёта Кербин → Дюна", "земн. сут", kd_matched.transfer_time_days, float(ksp_meta["transfer_duration_days"]))
+            ("Импульс ухода к Дюне Δv_TDI", "м/с", kd_matched.delta_v_departure_m_s, float(ksp_meta["tdi_burn"]["planned_dv_m_s"]))
         )
     if "capture_burn" in ksp_meta:
         kc = ksp_meta["capture_burn"]
         summary_rows.extend(
             [
                 ("Тормозной импульс у Дюны Δv_DOI", "м/с", kd_matched.capture_delta_v_finite_m_s, float(kc["planned_dv_m_s"])),
-                ("Длительность торможения (Spark)", "с", kd_matched.capture_burn_duration_s, float(kc["burn_duration_s"])),
-                ("Расход топлива зонда на DOI", "кг", kd_matched.probe_fuel_used_kg, float(kc["fuel_used_kg"])),
+                ("Расход топлива на DOI (Циолковский)", "кг", kd_matched.probe_fuel_used_kg, float(kc["fuel_used_kg"])),
             ]
         )
     if "duna_orbit" in ksp_meta:
@@ -269,27 +268,27 @@ def _compare_ksp_telemetry(
         ]
     )
 
-    # Поточечные погрешности MAE / MaxAE / RMSE по фазам телеметрии
+    burns_df = _build_tsiolkovsky_burns_check(ksp_meta, dfs["ascent"])
+
     error_channels: list[ChannelError] = []
 
-    # 1) Выведение с Кербина (участок активного подъёма до MECO)
+    # 1) Выведение по параболе: сравнение h(x) KSP с аналитической параболой и RK4 h(t)
     if dfs["ascent"] is not None and len(dfs["ascent"]) > 10:
         ka_df = dfs["ascent"].copy()
-        t0 = float(ka_df["ut"].iloc[0])
-        ka_df["t_rel"] = ka_df["ut"] - t0
-        m_df = ascent_model.telemetry
-        t_common = min(float(ka_df["t_rel"].max()), float(m_df["time_s"].max()))
-        sub = ka_df[ka_df["t_rel"] <= t_common]
-        if len(sub) > 5:
-            t_grid = sub["t_rel"].to_numpy(dtype=float)
-            h_mod = np.interp(t_grid, m_df["time_s"].to_numpy(), m_df["altitude_m"].to_numpy())
-            v_mod = np.interp(t_grid, m_df["time_s"].to_numpy(), m_df["orbital_speed_m_s"].to_numpy())
-            m_mod = np.interp(t_grid, m_df["time_s"].to_numpy(), m_df["mass_kg"].to_numpy())
-            error_channels.append(_compute_channel_error("Выведение: высота h(t)", "км", h_mod / 1000.0, sub["altitude_m"].to_numpy() / 1000.0))
-            error_channels.append(_compute_channel_error("Выведение: скорость v(t)", "м/с", v_mod, sub["orbital_speed_m_s"].to_numpy()))
-            error_channels.append(_compute_channel_error("Выведение: масса m(t)", "т", m_mod / 1000.0, sub["mass_kg"].to_numpy() / 1000.0))
+        t_k, x_k, h_k = _extract_ksp_downrange(ka_df)
+        x_apo = max(float(x_k[-1]), 1.0)
+        h_apo = max(float(h_k[-1]), 1.0)
+        h_parab = np.array([parabolic_ascent_altitude(xi, x_apo, h_apo) for xi in x_k])
+        error_channels.append(_compute_channel_error("Выведение: профиль параболы h(x)", "км", h_parab / 1000.0, h_k / 1000.0))
 
-    # 2) Межпланетный перелёт (расстояние до Солнца r_sun и орбитальная скорость)
+        m_df = ascent_model.telemetry
+        t_common = min(float(t_k[-1]), float(m_df["time_s"].max()))
+        mask = t_k <= t_common
+        if np.sum(mask) > 5:
+            h_mod = np.interp(t_k[mask], m_df["time_s"].to_numpy(), m_df["altitude_m"].to_numpy())
+            error_channels.append(_compute_channel_error("Выведение: высота h(t) vs RK4", "км", h_mod / 1000.0, h_k[mask] / 1000.0))
+
+    # 2) Межпланетный перелёт (r_sun и гелиоцентрическая скорость)
     if dfs["transfer"] is not None and len(dfs["transfer"]) > 5:
         kt_df = dfs["transfer"].copy()
         kt_sun = kt_df[kt_df["body"] == "Sun"].copy()
@@ -305,20 +304,17 @@ def _compare_ksp_telemetry(
                 r_ksp = kt_sun["sun_dist_m"].to_numpy(dtype=float)[valid] / 1e9
                 v_ksp = kt_sun["orbital_speed_m_s"].to_numpy(dtype=float)[valid]
                 error_channels.append(_compute_channel_error("Перелёт: расстояние r_⊙(t)", "млн км", r_mod, r_ksp))
-                error_channels.append(_compute_channel_error("Перелёт: гелиоц. скорость v(t)", "м/с", v_mod, v_ksp))
+                error_channels.append(_compute_channel_error("Перелёт: скорость v(t)", "м/с", v_mod, v_ksp))
 
-    # 3) Установившаяся орбита Дюны (проверка закона вис-вива и совпадения с RK4)
+    # 3) Установившаяся орбита Дюны: прямая проверка уравнения вис-вива и RK4
     if dfs["duna_orbit"] is not None and len(dfs["duna_orbit"]) > 5:
         ko_df = dfs["duna_orbit"].copy()
-        mu_d = DUNA.mu
-        r_d = DUNA.radius_m
         sma_d = float(ko_df["semi_major_axis_m"].median())
-        r_vals = r_d + ko_df["altitude_m"].to_numpy(dtype=float)
-        v_vis = np.array([vis_viva_speed(mu_d, rv, sma_d) for rv in r_vals])
+        r_vals = DUNA.radius_m + ko_df["altitude_m"].to_numpy(dtype=float)
+        v_vis = np.array([vis_viva_speed(DUNA.mu, rv, sma_d) for rv in r_vals])
         v_ksp = ko_df["orbital_speed_m_s"].to_numpy(dtype=float)
         error_channels.append(_compute_channel_error("Орбита Дюны: скорость vs вис-вива", "м/с", v_vis, v_ksp))
 
-        # Сравнение высоты вдоль витка (с выравниванием по минимуму высоты — перицентру)
         mo_df = kd_matched.target_orbit_df
         idx_k = int(np.argmin(ko_df["altitude_m"].to_numpy()))
         idx_m = int(np.argmin(mo_df["altitude_m"].to_numpy()))
@@ -344,56 +340,82 @@ def _compare_ksp_telemetry(
             for c in error_channels
         ]
     )
-    return summary_df, error_df, dfs, kd_matched
+    return summary_df, error_df, burns_df, dfs, kd_matched
 
 
 def run_comparison(root_dir: Path) -> FullComparisonReport:
-    """Выполняет полный цикл моделирования и сравнения, сохраняя все CSV-таблицы в `output/tables/`."""
+    """Выполняет полный расчёт и честное сопоставление Python ↔ KSP, сохраняя CSV-таблицы."""
     tbl_dir = root_dir / "output" / "tables"
     tel_dir = root_dir / "telemetry"
     tbl_dir.mkdir(parents=True, exist_ok=True)
     tel_dir.mkdir(parents=True, exist_ok=True)
 
     ascent_model = simulate_kerbin_ascent()
-    em_model = simulate_earth_mars_1971()
     kd_model = simulate_kerbin_duna()
+    tsiolkovsky_df = compute_tsiolkovsky_stage_budget()
+    nasa_orient_df = build_nasa_orientation_table()
 
-    # Сохраняем расчётные телеметрии
     ascent_model.telemetry.to_csv(tel_dir / "model_kerbin_ascent.csv", index=False)
-    em_model.transfer_df.to_csv(tel_dir / "model_earth_mars_transfer.csv", index=False)
-    em_model.capture_df.to_csv(tel_dir / "model_earth_mars_capture.csv", index=False)
-    em_model.target_orbit_df.to_csv(tel_dir / "model_mars_orbit.csv", index=False)
 
     meta_path = tel_dir / "ksp_mission_meta.json"
     ksp_meta: dict[str, Any] | None = None
     has_ksp = meta_path.exists()
     ksp_summary_df = None
     ksp_error_df = None
+    burns_df = None
     ksp_dfs: dict[str, pd.DataFrame | None] = {"ascent": None, "transfer": None, "capture": None, "duna_orbit": None}
+
+    duna_rp_m = 229_937.0
+    duna_ra_m = 1_687_220.0
+    duna_mass_kg = 906.56
 
     if has_ksp:
         ksp_meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        ksp_summary_df, ksp_error_df, ksp_dfs, kd_model = _compare_ksp_telemetry(
+        ksp_summary_df, ksp_error_df, burns_df, ksp_dfs, kd_model = _compare_ksp_telemetry(
             root_dir, ascent_model, kd_model, ksp_meta
         )
         ksp_summary_df.to_csv(tbl_dir / "ksp_vs_model.csv", index=False)
         ksp_error_df.to_csv(tbl_dir / "ksp_error_metrics.csv", index=False)
+        burns_df.to_csv(tbl_dir / "tsiolkovsky_burns_check.csv", index=False)
+        if "duna_orbit" in ksp_meta:
+            duna_rp_m = float(ksp_meta["duna_orbit"]["duna_periapsis_m"])
+            duna_ra_m = float(ksp_meta["duna_orbit"]["duna_apoapsis_m"])
+            duna_mass_kg = float(ksp_meta["duna_orbit"]["duna_final_mass_kg"])
+
+    deorbit_model = simulate_duna_deorbit(
+        initial_periapsis_m=duna_rp_m,
+        initial_apoapsis_m=duna_ra_m,
+        target_entry_alt_m=20_000.0,
+        probe_mass_kg=duna_mass_kg,
+    )
+    deorbit_df = deorbit_parametric_table(
+        initial_periapsis_m=duna_rp_m,
+        initial_apoapsis_m=duna_ra_m,
+        probe_mass_kg=duna_mass_kg,
+    )
 
     kd_model.transfer_df.to_csv(tel_dir / "model_kerbin_duna_transfer.csv", index=False)
     kd_model.capture_df.to_csv(tel_dir / "model_kerbin_duna_capture.csv", index=False)
     kd_model.target_orbit_df.to_csv(tel_dir / "model_duna_orbit.csv", index=False)
+    deorbit_model.trajectory_df.to_csv(tel_dir / "model_duna_deorbit.csv", index=False)
 
-    nasa_df = build_nasa_comparison_table(em_model)
-    sim_df = build_similarity_table(em_model, kd_model, ksp_meta)
-    nasa_df.to_csv(tbl_dir / "nasa_vs_model.csv", index=False)
-    sim_df.to_csv(tbl_dir / "similarity_table.csv", index=False)
+    tsiolkovsky_df.to_csv(tbl_dir / "tsiolkovsky_budget.csv", index=False)
+    deorbit_df.to_csv(tbl_dir / "duna_deorbit_table.csv", index=False)
+    nasa_orient_df.to_csv(tbl_dir / "nasa_orientation.csv", index=False)
+
+    # Удаляем старые неактуальные таблицы прямого сравнения с NASA, чтобы не было путаницы
+    for stale in ("nasa_vs_model.csv", "similarity_table.csv"):
+        p_stale = tbl_dir / stale
+        if p_stale.exists():
+            p_stale.unlink()
 
     return FullComparisonReport(
         ascent_model=ascent_model,
-        earth_mars_model=em_model,
         kerbin_duna_model=kd_model,
-        nasa_table=nasa_df,
-        similarity_table=sim_df,
+        deorbit_model=deorbit_model,
+        tsiolkovsky_budget_table=tsiolkovsky_df,
+        deorbit_table=deorbit_df,
+        nasa_orientation_table=nasa_orient_df,
         has_ksp=has_ksp,
         ksp_meta=ksp_meta,
         ksp_ascent_df=ksp_dfs["ascent"],
@@ -402,4 +424,5 @@ def run_comparison(root_dir: Path) -> FullComparisonReport:
         ksp_duna_orbit_df=ksp_dfs["duna_orbit"],
         ksp_summary_table=ksp_summary_df,
         ksp_error_table=ksp_error_df,
+        tsiolkovsky_burns_table=burns_df,
     )

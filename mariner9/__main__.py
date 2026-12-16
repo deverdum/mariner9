@@ -15,6 +15,7 @@ from .flight import (
     execute_node,
     launch_to_orbit,
     plan_capture,
+    plan_deorbit,
     plan_transfer,
     separate_probe_and_deploy_solar,
 )
@@ -91,6 +92,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("burn-node", help="Execute the next maneuver node")
     capture = sub.add_parser("plan-capture", help="Create a Duna capture node")
     capture.add_argument("--apoapsis-km", type=float, default=1680)
+    deorbit = sub.add_parser("plan-deorbit", help="Create a Duna deorbit node at apoapsis using deorbit formula")
+    deorbit.add_argument("--entry-km", type=float, default=20.0)
     rec = sub.add_parser("record", help="Record read-only telemetry")
     rec.add_argument("--out", type=Path, default=Path("telemetry/telemetry.csv"))
     rec.add_argument("--interval", type=float, default=1)
@@ -143,6 +146,8 @@ def main(argv: list[str] | None = None) -> int:
             separate_probe_and_deploy_solar(conn, vessel)
         elif args.command == "plan-capture":
             plan_capture(conn, vessel, args.apoapsis_km * 1000)
+        elif args.command == "plan-deorbit":
+            plan_deorbit(conn, vessel, args.entry_km * 1000)
         elif args.command == "coast-to-duna":
             coast_to_duna(conn, vessel)
         elif args.command == "record":

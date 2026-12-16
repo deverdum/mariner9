@@ -17,7 +17,9 @@ from .physics import (
     burn_duration,
     capture_delta_v,
     circularization_delta_v,
+    deorbit_delta_v,
     hohmann_transfer,
+    parabolic_ascent_pitch_deg,
     parking_escape_delta_v,
     phase_angle,
 )
@@ -239,22 +241,20 @@ def launch_to_orbit(
                     fairing_sep_ut = float(conn.space_center.ut)
                     print(f"Fairing jettisoned at h = {altitude / 1000:.1f} km")
 
-            # Плавный гравитационный разворот с околонулевым углом атаки (AoA <= 3° в плотной атмосфере)
-            if altitude < 600.0 or v_srf < 55.0:
+            # Выход на опорную орбиту по параболическому закону тангажа с защитой от большого угла атаки
+            if altitude < 800.0 or v_srf < 55.0:
                 desired_pitch = 90.0
-            elif altitude < 4_000.0:
-                frac = (altitude - 600.0) / 3_400.0
-                desired_pitch = 90.0 - 13.0 * frac  # Мягкий начальный наклон до 77°
+            elif altitude < 4_500.0:
+                p_parab = parabolic_ascent_pitch_deg(altitude, 135_000.0, target_altitude, min_pitch_deg=3.0)
+                blend = (altitude - 800.0) / 3_700.0
+                desired_pitch = 90.0 * (1.0 - blend) + p_parab * blend
             elif altitude < 38_000.0:
-                # Следуем за вектором поверхностной скорости с лёгким плавным упреждением (zero-AoA gravity turn!)
+                p_parab = parabolic_ascent_pitch_deg(altitude, 135_000.0, target_altitude, min_pitch_deg=3.0)
                 prograde_pitch = math.degrees(math.asin(max(-1.0, min(1.0, v_vert / max(v_srf, 1.0)))))
-                desired_pitch = max(14.0, min(79.0, prograde_pitch - 3.0))
+                # В плотной атмосфере придерживаемся параболы в пределах ±3° от вектора скорости
+                desired_pitch = max(prograde_pitch - 3.0, min(prograde_pitch + 2.0, p_parab))
             else:
-                # В разрежённой атмосфере плавно переводим в горизонтальный разгон
-                frac = min(1.0, (altitude - 38_000.0) / 26_000.0)
-                prograde_pitch = math.degrees(math.asin(max(-1.0, min(1.0, v_vert / max(v_srf, 1.0)))))
-                target_high = max(4.0, 20.0 * (1.0 - frac))
-                desired_pitch = min(prograde_pitch, target_high)
+                desired_pitch = parabolic_ascent_pitch_deg(altitude, 135_000.0, target_altitude, min_pitch_deg=3.0)
 
             # Ограничиваем скорость изменения тангажа (не более ~0.6° за шаг 0.25 с) для максимальной плавности
             pitch = max(last_pitch - 0.8, min(last_pitch + 0.8, desired_pitch))
@@ -864,6 +864,43 @@ def plan_capture(
         "approach_periapsis_m": float(orbit.periapsis_altitude),
         "approach_eccentricity": float(orbit.eccentricity),
         "approach_sma_m": float(orbit.semi_major_axis),
+    }
+
+
+def plan_deorbit(
+    conn,
+    vessel,
+    target_periapsis_altitude: float = 20_000.0,
+) -> dict[str, float]:
+    """Планирует тормозной импульс схода с орбиты Дюны в апоцентре по формуле схода.
+
+    Поскольку в KSP нет естественной деградации орбиты вне атмосферы (h > 50 км),
+    утилизация/сход станции выполняется активным торможением в апоцентре.
+    """
+    _check_body(vessel, "Duna")
+    orbit = vessel.orbit
+    body = orbit.body
+    if orbit.eccentricity >= 1.0:
+        raise RuntimeError("Vessel must be in a closed Duna orbit before deorbiting")
+    if vessel.control.nodes:
+        raise RuntimeError("Remove or execute existing maneuver nodes before planning deorbit")
+    target_rp = float(body.equatorial_radius) + target_periapsis_altitude
+    delta_v = deorbit_delta_v(
+        float(body.gravitational_parameter),
+        float(orbit.apoapsis),
+        float(orbit.semi_major_axis),
+        target_rp,
+    )
+    node_ut = float(conn.space_center.ut) + float(orbit.time_to_apoapsis)
+    vessel.control.add_node(node_ut, prograde=delta_v)
+    print(
+        f"Duna deorbit node at apoapsis ({orbit.apoapsis_altitude / 1000:.1f} km): "
+        f"{delta_v:.2f} m/s -> target entry periapsis {target_periapsis_altitude / 1000:.1f} km"
+    )
+    return {
+        "deorbit_node_ut": node_ut,
+        "deorbit_delta_v_m_s": abs(float(delta_v)),
+        "target_entry_altitude_m": float(target_periapsis_altitude),
     }
 
 

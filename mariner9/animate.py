@@ -1,7 +1,9 @@
-"""Светлая научная 2D-анимация межпланетного перелёта АМС «Маринер-9» (GIF).
+"""Светлая научная 2D-анимация миссии «Маринер-9» в системе Кербол (GIF).
 
-Синхронно показывает перелёт Земля → Марс (1971) и перелёт Кербин → Дюна (RK4 + KSP)
-в строгом академическом оформлении без тёмных неоновых эффектов.
+Отображает только физически сопоставимую систему Кербин → Дюна (без некорректного
+наложения на реальный Марс):
+  - Слева: гелиоцентрический перелёт Кербин → Дюна (Python RK4 + реальные точки KSP).
+  - Справа: движение по эллиптической орбите Дюны и траектория активного схода по формуле схода.
 """
 
 from __future__ import annotations
@@ -17,12 +19,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from .compare import FullComparisonReport
-from .constants import AU_M, DUNA, EARTH, KERBIN, MARS
+from .constants import DUNA, KERBIN
 
 INK = "#1E293B"
 BLUE = "#1B4965"
 RED = "#A61C1C"
-GRAY = "#64748B"
+OCHRE = "#B45309"
+TEAL = "#2D6A4F"
 
 
 def _orbit_xy(a: float, e: float, argp_deg: float, lan_deg: float, scale: float) -> tuple[np.ndarray, np.ndarray]:
@@ -38,14 +41,19 @@ def generate_trajectory_animation(
     n_frames: int = 84,
     fps: int = 16,
 ) -> Path:
-    """Создаёт строгую светлую двухпанельную GIF-анимацию перелёта Маринер-9."""
-    em = report.earth_mars_model
+    """Создаёт строгую светлую 2-панельную GIF-анимацию перелёта Кербин → Дюна и орбиты/схода у Дюны."""
     kd = report.kerbin_duna_model
-    tr_em = em.transfer_df
     tr_kd = kd.transfer_df
+    deorb = report.deorbit_model
+    d_orb = kd.target_orbit_df
+    d_deorb = deorb.trajectory_df
 
-    idx_em = np.linspace(0, len(tr_em) - 1, n_frames).astype(int)
     idx_kd = np.linspace(0, len(tr_kd) - 1, n_frames).astype(int)
+    # На правой панели: первые 60% кадров — виток на орбите Дюны, последние 40% — сход по формуле схода
+    n_orb_frames = int(n_frames * 0.60)
+    n_deorb_frames = n_frames - n_orb_frames
+    idx_orb = np.linspace(0, len(d_orb) - 1, n_orb_frames).astype(int)
+    idx_deorb = np.linspace(0, len(d_deorb) - 1, n_deorb_frames).astype(int)
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.6, 5.4), dpi=130)
     fig.patch.set_facecolor("white")
@@ -59,75 +67,55 @@ def generate_trajectory_animation(
         ax.grid(True, color="#CBD5E1", linestyle=":", linewidth=0.7)
         ax.set_aspect("equal", "box")
 
-    # Левая панель: Солнечная система (а.е.)
-    ex, ey = _orbit_xy(EARTH.semi_major_axis_m, EARTH.eccentricity, EARTH.arg_periapsis_deg, EARTH.lan_deg, AU_M)
-    mx, my = _orbit_xy(MARS.semi_major_axis_m, MARS.eccentricity, MARS.arg_periapsis_deg, MARS.lan_deg, AU_M)
-    ax1.plot(ex, ey, color=BLUE, lw=0.95, ls="--", alpha=0.7)
-    ax1.plot(mx, my, color=RED, lw=0.95, ls="--", alpha=0.7)
-    ax1.scatter([0], [0], color="#D97706", edgecolor=INK, lw=0.7, s=85, zorder=5)
-    ax1.set_xlim(-1.82, 1.82)
-    ax1.set_ylim(-1.82, 1.82)
-    ax1.set_xlabel("$X$, а.е.", color=INK)
-    ax1.set_ylabel("$Y$, а.е.", color=INK)
-    ax1.set_title("NASA «Маринер-9» (Земля → Марс, 1971)", color=INK, fontsize=10.2, fontweight="semibold")
-
-    # Правая панель: Система Кербол (млн км)
+    # Левая панель: Гелиоцентрический перелёт Кербин -> Дюна
     scale_k = 1e9
     kx, ky = _orbit_xy(KERBIN.semi_major_axis_m, KERBIN.eccentricity, 0.0, 0.0, scale_k)
     dx, dy = _orbit_xy(DUNA.semi_major_axis_m, DUNA.eccentricity, DUNA.arg_periapsis_deg, DUNA.lan_deg, scale_k)
-    ax2.plot(kx, ky, color=BLUE, lw=0.95, ls="--", alpha=0.7)
-    ax2.plot(dx, dy, color=RED, lw=0.95, ls="--", alpha=0.7)
-    ax2.scatter([0], [0], color="#D97706", edgecolor=INK, lw=0.7, s=85, zorder=5)
+    ax1.plot(kx, ky, color=BLUE, lw=0.95, ls="--", alpha=0.75)
+    ax1.plot(dx, dy, color=RED, lw=0.95, ls="--", alpha=0.75)
+    ax1.scatter([0], [0], color="#D97706", edgecolor=INK, lw=0.7, s=85, zorder=5)
     if report.ksp_transfer_df is not None:
         ks = report.ksp_transfer_df[report.ksp_transfer_df["body"] == "Sun"].dropna(subset=["sun_x_m", "sun_y_m"])
         if len(ks) > 1:
-            ax2.scatter(
-                ks["sun_x_m"] / scale_k,
-                ks["sun_y_m"] / scale_k,
-                color=RED,
-                facecolor="white",
-                s=14,
-                lw=0.8,
-                zorder=4,
-                label="Точки KSP",
-            )
-    ax2.set_xlim(-24.5, 24.5)
-    ax2.set_ylim(-24.5, 24.5)
-    ax2.set_xlabel("$X$, млн км", color=INK)
-    ax2.set_ylabel("$Y$, млн км", color=INK)
-    ax2.set_title("Симуляция KSP (Кербин → Дюна)", color=INK, fontsize=10.2, fontweight="semibold")
+            ax1.scatter(ks["sun_x_m"] / scale_k, ks["sun_y_m"] / scale_k, color=RED, facecolor="white", s=14, lw=0.85, zorder=4, label="Точки KSP")
+    ax1.set_xlim(-24.5, 24.5)
+    ax1.set_ylim(-24.5, 24.5)
+    ax1.set_xlabel("$X$, млн км", color=INK)
+    ax1.set_ylabel("$Y$, млн км", color=INK)
+    ax1.set_title("а) Перелёт Кербин → Дюна (RK4 + KSP)", color=INK, fontsize=10.2, fontweight="semibold")
 
-    (trail_em,) = ax1.plot([], [], color=INK, lw=1.9)
-    (pt_earth,) = ax1.plot([], [], "o", color=BLUE, ms=7.2, mec=INK, mew=0.6, label="Земля")
-    (pt_mars,) = ax1.plot([], [], "o", color=RED, ms=6.2, mec=INK, mew=0.6, label="Марс")
-    (pt_sc_em,) = ax1.plot([], [], "s", color="white", mec=INK, ms=5.5, mew=1.4, label="Маринер-9")
+    # Правая панель: Орбита Дюны и активный сход по формуле схода (в км)
+    th = np.linspace(0, 2 * np.pi, 320)
+    r_d = DUNA.radius_m / 1000.0
+    r_atm = (DUNA.radius_m + DUNA.atmosphere_depth_m) / 1000.0
+    ax2.fill(r_d * np.cos(th), r_d * np.sin(th), color="#D6CCC2", edgecolor=INK, lw=0.9)
+    ax2.plot(r_atm * np.cos(th), r_atm * np.sin(th), color=RED, lw=0.9, ls=":", label="Атмосфера (50 км)")
+    ax2.plot(d_orb["x_m"] / 1000.0, d_orb["y_m"] / 1000.0, color=BLUE, lw=1.1, ls="--", alpha=0.6, label="Орбита захвата")
+    ax2.plot(d_deorb["x_m"] / 1000.0, d_deorb["y_m"] / 1000.0, color=OCHRE, lw=1.1, ls="-.", alpha=0.75, label="Эллипс схода")
+    ax2.set_xlim(-2250, 950)
+    ax2.set_ylim(-1450, 1450)
+    ax2.set_xlabel("$X$, км", color=INK)
+    ax2.set_ylabel("$Y$, км", color=INK)
+    ax2.set_title("б) Орбита Дюны и сход по формуле схода", color=INK, fontsize=10.2, fontweight="semibold")
+
     bbox_kw = dict(boxstyle="square,pad=0.35", facecolor="#F8FAFC", edgecolor="#CBD5E1", lw=0.8)
-    txt_em = ax1.text(0.03, 0.04, "", transform=ax1.transAxes, color=INK, fontsize=8.0, family="monospace", bbox=bbox_kw)
 
-    (trail_kd,) = ax2.plot([], [], color=INK, lw=1.9)
-    (pt_kerbin,) = ax2.plot([], [], "o", color=BLUE, ms=7.2, mec=INK, mew=0.6, label="Кербин")
-    (pt_duna,) = ax2.plot([], [], "o", color=RED, ms=6.2, mec=INK, mew=0.6, label="Дюна")
-    (pt_sc_kd,) = ax2.plot([], [], "s", color="white", mec=INK, ms=5.5, mew=1.4, label="Маринер-9")
-    txt_kd = ax2.text(0.03, 0.04, "", transform=ax2.transAxes, color=INK, fontsize=8.0, family="monospace", bbox=bbox_kw)
+    (trail_kd,) = ax1.plot([], [], color=INK, lw=1.9)
+    (pt_kerbin,) = ax1.plot([], [], "o", color=BLUE, ms=7.0, mec=INK, mew=0.6, label="Кербин")
+    (pt_duna,) = ax1.plot([], [], "o", color=RED, ms=6.2, mec=INK, mew=0.6, label="Дюна")
+    (pt_sc_kd,) = ax1.plot([], [], "s", color="white", mec=INK, ms=5.5, mew=1.4, label="Маринер-9")
+    txt_kd = ax1.text(0.03, 0.04, "", transform=ax1.transAxes, color=INK, fontsize=8.0, family="monospace", bbox=bbox_kw)
 
-    ax1.legend(loc="upper right", facecolor="white", edgecolor="#CBD5E1", fontsize=7.6)
-    ax2.legend(loc="lower right", facecolor="white", edgecolor="#CBD5E1", fontsize=7.6)
+    (trail_d,) = ax2.plot([], [], color=TEAL, lw=2.0)
+    (pt_sc_d,) = ax2.plot([], [], "s", color="white", mec=INK, ms=5.8, mew=1.4, label="АМС")
+    txt_d = ax2.text(0.03, 0.04, "", transform=ax2.transAxes, color=INK, fontsize=8.0, family="monospace", bbox=bbox_kw)
+
+    ax1.legend(loc="lower right", facecolor="white", edgecolor="#CBD5E1", fontsize=7.5)
+    ax2.legend(loc="upper left", facecolor="white", edgecolor="#CBD5E1", fontsize=7.5)
     plt.tight_layout()
 
     def update(frame: int):
-        ie = int(idx_em[frame])
         ik = int(idx_kd[frame])
-
-        trail_em.set_data(tr_em["x_m"].iloc[: ie + 1] / AU_M, tr_em["y_m"].iloc[: ie + 1] / AU_M)
-        pt_earth.set_data([tr_em["origin_x_m"].iloc[ie] / AU_M], [tr_em["origin_y_m"].iloc[ie] / AU_M])
-        pt_mars.set_data([tr_em["target_x_m"].iloc[ie] / AU_M], [tr_em["target_y_m"].iloc[ie] / AU_M])
-        pt_sc_em.set_data([tr_em["x_m"].iloc[ie] / AU_M], [tr_em["y_m"].iloc[ie] / AU_M])
-        txt_em.set_text(
-            f"t = {tr_em['day'].iloc[ie]:5.1f} / {em.transfer_time_days:.1f} сут\n"
-            f"r = {tr_em['r_sun_m'].iloc[ie]/AU_M:5.3f} а.е.\n"
-            f"v = {tr_em['v_sun_m_s'].iloc[ie]/1000.0:5.2f} км/с"
-        )
-
         trail_kd.set_data(tr_kd["x_m"].iloc[: ik + 1] / scale_k, tr_kd["y_m"].iloc[: ik + 1] / scale_k)
         pt_kerbin.set_data([tr_kd["origin_x_m"].iloc[ik] / scale_k], [tr_kd["origin_y_m"].iloc[ik] / scale_k])
         pt_duna.set_data([tr_kd["target_x_m"].iloc[ik] / scale_k], [tr_kd["target_y_m"].iloc[ik] / scale_k])
@@ -137,7 +125,28 @@ def generate_trajectory_animation(
             f"r = {tr_kd['r_sun_m'].iloc[ik]/scale_k:5.2f} млн км\n"
             f"v = {tr_kd['v_sun_m_s'].iloc[ik]/1000.0:5.2f} км/с"
         )
-        return trail_em, pt_earth, pt_mars, pt_sc_em, txt_em, trail_kd, pt_kerbin, pt_duna, pt_sc_kd, txt_kd
+
+        if frame < n_orb_frames:
+            io = int(idx_orb[frame])
+            trail_d.set_color(TEAL)
+            trail_d.set_data(d_orb["x_m"].iloc[: io + 1] / 1000.0, d_orb["y_m"].iloc[: io + 1] / 1000.0)
+            pt_sc_d.set_data([d_orb["x_m"].iloc[io] / 1000.0], [d_orb["y_m"].iloc[io] / 1000.0])
+            txt_d.set_text(
+                f"Этап: орбита Дюны\n"
+                f"h = {d_orb['altitude_m'].iloc[io]/1000.0:6.1f} км\n"
+                f"v = {d_orb['orbital_speed_m_s'].iloc[io]:6.1f} м/с"
+            )
+        else:
+            id_ = int(idx_deorb[frame - n_orb_frames])
+            trail_d.set_color(OCHRE)
+            trail_d.set_data(d_deorb["x_m"].iloc[: id_ + 1] / 1000.0, d_deorb["y_m"].iloc[: id_ + 1] / 1000.0)
+            pt_sc_d.set_data([d_deorb["x_m"].iloc[id_] / 1000.0], [d_deorb["y_m"].iloc[id_] / 1000.0])
+            txt_d.set_text(
+                f"Этап: сход (Δv={deorb.deorbit_delta_v_m_s:.1f} м/с)\n"
+                f"h = {d_deorb['altitude_m'].iloc[id_]/1000.0:6.1f} км\n"
+                f"v = {d_deorb['orbital_speed_m_s'].iloc[id_]:6.1f} м/с"
+            )
+        return trail_kd, pt_kerbin, pt_duna, pt_sc_kd, txt_kd, trail_d, pt_sc_d, txt_d
 
     ani = animation.FuncAnimation(fig, update, frames=n_frames, interval=1000 // fps, blit=False)
     out_gif.parent.mkdir(parents=True, exist_ok=True)

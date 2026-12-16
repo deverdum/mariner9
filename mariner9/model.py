@@ -47,16 +47,21 @@ from .physics import (
     burn_duration,
     capture_delta_v_from_vinf,
     circularization_delta_v,
+    deorbit_delta_v,
+    deorbit_transfer_time,
     hohmann_arrival_excess,
     hohmann_transfer,
     hyperbolic_ejection_angle,
     orbital_elements_from_state,
     orbital_state_from_elements,
+    parabolic_ascent_altitude,
+    parabolic_ascent_pitch_deg,
     parking_escape_delta_v,
     phase_angle,
     propellant_mass_for_delta_v,
     solve_lambert_universal,
     synodic_period,
+    tsiolkovsky_delta_v,
     vis_viva_speed,
 )
 
@@ -171,11 +176,16 @@ class AscentSimulationResult:
 def simulate_kerbin_ascent(
     target_altitude_m: float = KSP_PARKING_ALTITUDE_M,
     dt_s: float = 0.25,
-    turn_start_m: float = 1_000.0,
-    turn_end_m: float = 48_000.0,
+    turn_start_m: float = 800.0,
+    target_downrange_m: float = 135_000.0,
     cd_area_m2: float = 1.85,
 ) -> AscentSimulationResult:
-    """Численное 2D-моделирование выведения трёхступенчатой РН Mariner-9 на опорную орбиту Кербина."""
+    """Численное 2D-моделирование выведения Mariner-9.craft на опорную орбиту Кербина по параболе.
+
+    На участке набора высоты вектор тяги отслеживает касательную к параболе
+    h(x) = h_a · [1 − (1 − x/x_a)²] с вершиной в апоцентре (x_a, h_a), после чего в апоцентре
+    выполняется импульс циркуляризации по уравнению вис-вива и расчёт расхода топлива по Циолковскому.
+    """
     r_k = KERBIN.radius_m
     mu_k = KERBIN.mu
     omega_k = 2.0 * math.pi / KERBIN.rotation_period_s
@@ -186,8 +196,8 @@ def simulate_kerbin_ascent(
     m0 = s1_dry_total + STAGE_1_ATLAS.propellant_mass_kg
 
     # Состояние: [x, y, vx, vy, m] в инерциальной экваториальной СК Кербина
-    # Старт из точки (0, R_K) с начальной окружной скоростью вращения планеты (v_rot, 0)
     y = np.array([0.0, r_k, omega_k * r_k, 0.0, m0], dtype=float)
+    downrange_m = 0.0
 
     stage = 1
     fairing_attached = True
@@ -212,10 +222,18 @@ def simulate_kerbin_ascent(
     def current_pitch_rad(h: float) -> float:
         if h <= turn_start_m:
             return 0.5 * math.pi
-        frac = min(1.0, max(0.0, (h - turn_start_m) / (turn_end_m - turn_start_m)))
-        # Плавный гравитационный разворот (степенной профиль ~ совпадает с KSP)
-        pitch_deg = 90.0 * (1.0 - frac ** 0.72)
-        return math.radians(max(4.0, pitch_deg))
+        # Параболический закон выведения: tg(θ) = (2·h_a / x_a) · sqrt(1 − h / h_a)
+        pitch_deg = parabolic_ascent_pitch_deg(
+            altitude_m=h,
+            target_downrange_m=target_downrange_m,
+            target_altitude_m=target_altitude_m,
+            min_pitch_deg=3.0,
+        )
+        # Плавное сопряжение вертикального старта с касательной к параболе на 0.8–5 км
+        if h < 5_000.0:
+            blend = (h - turn_start_m) / (5_000.0 - turn_start_m)
+            pitch_deg = 90.0 * (1.0 - blend) + pitch_deg * blend
+        return math.radians(pitch_deg)
 
     for _ in range(int(900.0 / dt_s)):
         pos = y[:2]
@@ -292,7 +310,9 @@ def simulate_kerbin_ascent(
             records.append(
                 {
                     "time_s": round(t, 2),
+                    "downrange_m": round(downrange_m, 1),
                     "altitude_m": round(h, 2),
+                    "parabola_altitude_m": round(parabolic_ascent_altitude(downrange_m, target_downrange_m, target_altitude_m), 2),
                     "orbital_speed_m_s": round(v_orb, 3),
                     "surface_speed_m_s": round(v_srf, 3),
                     "apoapsis_altitude_m": round(min(apo_alt, 500_000.0), 2),
@@ -309,6 +329,9 @@ def simulate_kerbin_ascent(
         # Остановка после выхода из атмосферы и достижения апоцентра (v_r <= 0)
         if coast_mode and h > KERBIN.atmosphere_depth_m + 1_000.0 and float(np.dot(vel, u_r)) <= 0.0:
             break
+
+        v_horiz_srf = max(0.0, float(np.dot(v_rel_vec, u_t)))
+        downrange_m += v_horiz_srf * dt_s
 
         # ОДУ для шага RK4
         def rhs(_t: float, st: np.ndarray) -> np.ndarray:
@@ -374,7 +397,9 @@ def simulate_kerbin_ascent(
         records.append(
             {
                 "time_s": round(t_pt, 2),
+                "downrange_m": round(downrange_m + frac * t_circ * (v_pt - omega_k * r_apo), 1),
                 "altitude_m": round(r_apo - r_k, 2),
+                "parabola_altitude_m": round(target_altitude_m, 2),
                 "orbital_speed_m_s": round(v_pt, 3),
                 "surface_speed_m_s": round(v_pt - omega_k * r_apo, 3),
                 "apoapsis_altitude_m": round(r_apo - r_k, 2),
@@ -1038,3 +1063,199 @@ def run_all_models(root_dir: Path) -> tuple[AscentSimulationResult, Interplaneta
     ]
     pd.DataFrame(summary_rows).to_csv(tbl_dir / "model_missions_summary.csv", index=False)
     return ascent, earth_mars, kerbin_duna
+
+
+# =============================================================================
+# 3. РАСЧЁТ СТУПЕНЕЙ ПО ФОРМУЛЕ ЦИОЛКОВСКОГО И СХОД С ОРБИТЫ ДЮНЫ ПО ФОРМУЛЕ СХОДА
+# =============================================================================
+def compute_tsiolkovsky_stage_budget() -> pd.DataFrame:
+    """Точный пошаговый расчёт характеристической скорости ступеней Mariner-9.craft по формуле Циолковского."""
+    m3_wet = STAGE_PROBE.dry_mass_kg + STAGE_PROBE.propellant_mass_kg
+    m3_dry = STAGE_PROBE.dry_mass_kg
+    dv3 = tsiolkovsky_delta_v(STAGE_PROBE.isp_vac_s, m3_wet, m3_dry)
+
+    m2_dry = m3_wet + STAGE_2_CENTAUR.dry_mass_kg
+    m2_wet = m2_dry + STAGE_2_CENTAUR.propellant_mass_kg
+    dv2 = tsiolkovsky_delta_v(STAGE_2_CENTAUR.isp_vac_s, m2_wet, m2_dry)
+
+    m1_dry = m2_wet + FAIRING_SHELL_MASS_KG + STAGE_1_ATLAS.dry_mass_kg
+    m1_wet = m1_dry + STAGE_1_ATLAS.propellant_mass_kg
+    isp1_eff = 0.5 * (STAGE_1_ATLAS.isp_asl_s + STAGE_1_ATLAS.isp_vac_s)
+    dv1_asl = tsiolkovsky_delta_v(STAGE_1_ATLAS.isp_asl_s, m1_wet, m1_dry)
+    dv1_vac = tsiolkovsky_delta_v(STAGE_1_ATLAS.isp_vac_s, m1_wet, m1_dry)
+    dv1_eff = tsiolkovsky_delta_v(isp1_eff, m1_wet, m1_dry)
+
+    rows = [
+        {
+            "Ступень": "Ступень 1 (Vector + Jumbo-64)",
+            "m0_кг": round(m1_wet, 1),
+            "mk_кг": round(m1_dry, 1),
+            "Топливо_кг": round(STAGE_1_ATLAS.propellant_mass_kg, 1),
+            "m0_к_mk": round(m1_wet / m1_dry, 3),
+            "Isp_с": f"{STAGE_1_ATLAS.isp_asl_s:.0f}–{STAGE_1_ATLAS.isp_vac_s:.0f}",
+            "Δv_Циолковского_м_с": round(dv1_eff, 1),
+            "Примечание": f"ASL {dv1_asl:.0f} / Vac {dv1_vac:.0f} м/с",
+        },
+        {
+            "Ступень": "Ступень 2 (Skipper + X200-32)",
+            "m0_кг": round(m2_wet, 1),
+            "mk_кг": round(m2_dry, 1),
+            "Топливо_кг": round(STAGE_2_CENTAUR.propellant_mass_kg, 1),
+            "m0_к_mk": round(m2_wet / m2_dry, 3),
+            "Isp_с": f"{STAGE_2_CENTAUR.isp_vac_s:.0f}",
+            "Δv_Циолковского_м_с": round(dv2, 1),
+            "Примечание": "После сброса обтекателя",
+        },
+        {
+            "Ступень": "Ступень 3 — АМС «Маринер-9» (Spark)",
+            "m0_кг": round(m3_wet, 1),
+            "mk_кг": round(m3_dry, 1),
+            "Топливо_кг": round(STAGE_PROBE.propellant_mass_kg, 1),
+            "m0_к_mk": round(m3_wet / m3_dry, 3),
+            "Isp_с": f"{STAGE_PROBE.isp_vac_s:.0f}",
+            "Δv_Циолковского_м_с": round(dv3, 1),
+            "Примечание": "TCM-1, захват DOI и сход",
+        },
+        {
+            "Ступень": "Итого (суммарный запас Δv)",
+            "m0_кг": round(m1_wet, 1),
+            "mk_кг": round(m3_dry, 1),
+            "Топливо_кг": round(
+                STAGE_1_ATLAS.propellant_mass_kg + STAGE_2_CENTAUR.propellant_mass_kg + STAGE_PROBE.propellant_mass_kg, 1
+            ),
+            "m0_к_mk": round(m1_wet / m3_dry, 2),
+            "Isp_с": "—",
+            "Δv_Циолковского_м_с": round(dv1_eff + dv2 + dv3, 1),
+            "Примечание": "По формуле Циолковского",
+        },
+    ]
+    return pd.DataFrame(rows)
+
+
+@dataclass
+class DeorbitSimulationResult:
+    body: BodyConstants
+    initial_periapsis_m: float
+    initial_apoapsis_m: float
+    target_entry_alt_m: float
+    deorbit_delta_v_m_s: float
+    burn_duration_s: float
+    fuel_required_kg: float
+    probe_mass_before_kg: float
+    probe_mass_after_kg: float
+    fuel_remaining_after_kg: float
+    transfer_time_to_entry_min: float
+    entry_speed_at_atm_m_s: float
+    trajectory_df: pd.DataFrame
+
+
+def simulate_duna_deorbit(
+    initial_periapsis_m: float = 229_937.0,
+    initial_apoapsis_m: float = 1_687_220.0,
+    target_entry_alt_m: float = 20_000.0,
+    probe_mass_kg: float = 906.56,
+) -> DeorbitSimulationResult:
+    """Расчёт и RK4-моделирование схода с орбиты Дюны по формуле схода (деорбитирование в апоцентре).
+
+    В KSP отсутствует естественная деградация орбиты (выше 50 км атмосфера Дюны равна нулю,
+    нет несферичности J₂ и возмущений N тел). Поэтому сход станции в конце миссии возможен только
+    активным тормозным импульсом в апоцентре r_a по формуле схода.
+    """
+    mu = DUNA.mu
+    r_d = DUNA.radius_m
+    r_p0 = r_d + initial_periapsis_m
+    r_a0 = r_d + initial_apoapsis_m
+    a0 = 0.5 * (r_p0 + r_a0)
+    r_entry = r_d + target_entry_alt_m
+
+    dv_signed = deorbit_delta_v(mu, r_a0, a0, r_entry)
+    dv_mag = abs(dv_signed)
+    fuel_kg = propellant_mass_for_delta_v(dv_mag, STAGE_PROBE.isp_vac_s, probe_mass_kg)
+    t_burn = burn_duration(dv_mag, STAGE_PROBE.thrust_vac_n, STAGE_PROBE.isp_vac_s, probe_mass_kg)
+    m_after = probe_mass_kg - fuel_kg
+    fuel_left = max(0.0, m_after - STAGE_PROBE.dry_mass_kg)
+    t_half = deorbit_transfer_time(mu, r_a0, r_entry)
+
+    # Интегрируем траекторию схода методом RK4 от апоцентра (-r_a0, 0) до входа в атмосферу Дюны (50 км) и перицентра
+    v_a_after = vis_viva_speed(mu, r_a0, 0.5 * (r_a0 + r_entry))
+    y = np.array([-r_a0, 0.0, 0.0, -v_a_after], dtype=float)
+
+    def grav_rhs(_t: float, st: np.ndarray) -> np.ndarray:
+        p = st[:2]
+        v = st[2:4]
+        rm = float(np.linalg.norm(p))
+        return np.array([v[0], v[1], -mu * p[0] / (rm**3), -mu * p[1] / (rm**3)])
+
+    n_steps = 400
+    dt = t_half / n_steps
+    rows: list[dict[str, float]] = []
+    v_at_atm = float("nan")
+
+    for k in range(n_steps + 1):
+        tk = k * dt
+        rm = float(np.linalg.norm(y[:2]))
+        vm = float(np.linalg.norm(y[2:4]))
+        alt = rm - r_d
+        if math.isnan(v_at_atm) and alt <= DUNA.atmosphere_depth_m:
+            v_at_atm = vm
+        rows.append(
+            {
+                "time_s": tk,
+                "time_min": tk / 60.0,
+                "x_m": float(y[0]),
+                "y_m": float(y[1]),
+                "altitude_m": alt,
+                "orbital_speed_m_s": vm,
+            }
+        )
+        if k < n_steps:
+            y = rk4_step(grav_rhs, tk, y, dt)
+
+    if math.isnan(v_at_atm):
+        v_at_atm = float(rows[-1]["orbital_speed_m_s"])
+
+    return DeorbitSimulationResult(
+        body=DUNA,
+        initial_periapsis_m=initial_periapsis_m,
+        initial_apoapsis_m=initial_apoapsis_m,
+        target_entry_alt_m=target_entry_alt_m,
+        deorbit_delta_v_m_s=dv_mag,
+        burn_duration_s=t_burn,
+        fuel_required_kg=fuel_kg,
+        probe_mass_before_kg=probe_mass_kg,
+        probe_mass_after_kg=m_after,
+        fuel_remaining_after_kg=fuel_left,
+        transfer_time_to_entry_min=t_half / 60.0,
+        entry_speed_at_atm_m_s=v_at_atm,
+        trajectory_df=pd.DataFrame(rows),
+    )
+
+
+def deorbit_parametric_table(
+    initial_periapsis_m: float = 229_937.0,
+    initial_apoapsis_m: float = 1_687_220.0,
+    probe_mass_kg: float = 906.56,
+    entry_altitudes_km: tuple[float, ...] = (40.0, 30.0, 20.0, 10.0, 0.0),
+) -> pd.DataFrame:
+    """Параметрический расчёт схода с орбиты Дюны для разных высот перицентра входа в атмосферу."""
+    rows = []
+    for h_km in entry_altitudes_km:
+        res = simulate_duna_deorbit(
+            initial_periapsis_m=initial_periapsis_m,
+            initial_apoapsis_m=initial_apoapsis_m,
+            target_entry_alt_m=h_km * 1000.0,
+            probe_mass_kg=probe_mass_kg,
+        )
+        rows.append(
+            {
+                "h_входа_км": h_km,
+                "Δv_схода_м_с": round(res.deorbit_delta_v_m_s, 2),
+                "Длит_импульса_с": round(res.burn_duration_s, 2),
+                "Топливо_Циолк_кг": round(res.fuel_required_kg, 2),
+                "Остаток_топлива_кг": round(res.fuel_remaining_after_kg, 1),
+                "Время_до_входа_мин": round(res.transfer_time_to_entry_min, 1),
+                "Скорость_на_50км_м_с": round(res.entry_speed_at_atm_m_s, 1),
+            }
+        )
+    return pd.DataFrame(rows)
+

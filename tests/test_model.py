@@ -8,13 +8,21 @@ import numpy as np
 
 from mariner9.constants import DUNA, EARTH, KERBIN, KERBOL_MU, MARS, NASA_REF, SUN_MU
 from mariner9.model import (
+    compute_tsiolkovsky_stage_budget,
+    deorbit_parametric_table,
+    simulate_duna_deorbit,
     simulate_earth_mars_1971,
     simulate_kerbin_ascent,
     simulate_kerbin_duna,
 )
 from mariner9.physics import (
+    circular_speed,
+    deorbit_delta_v,
+    escape_speed,
     hyperbolic_ejection_angle,
     orbital_state_from_elements,
+    parabolic_ascent_altitude,
+    parabolic_ascent_pitch_deg,
     solve_kepler,
     solve_lambert_universal,
     tsiolkovsky_delta_v,
@@ -88,3 +96,41 @@ def test_similarity_ratio_mars_earth_vs_duna_kerbin():
     ratio_solar = MARS.semi_major_axis_m / EARTH.semi_major_axis_m
     ratio_ksp = DUNA.semi_major_axis_m / KERBIN.semi_major_axis_m
     assert abs(ratio_solar - ratio_ksp) / ratio_solar < 0.001
+
+
+def test_parabolic_ascent_geometry():
+    assert parabolic_ascent_altitude(0.0, 135_000.0, 100_000.0) == 0.0
+    assert abs(parabolic_ascent_altitude(135_000.0, 135_000.0, 100_000.0) - 100_000.0) < 1e-6
+    assert abs(parabolic_ascent_altitude(67_500.0, 135_000.0, 100_000.0) - 75_000.0) < 1e-6
+    # В вершине параболы угол тангажа равен 0° (выход в горизонт)
+    assert parabolic_ascent_pitch_deg(100_000.0, 135_000.0, 100_000.0) == 0.0
+    assert 40.0 < parabolic_ascent_pitch_deg(0.0, 135_000.0, 100_000.0) < 70.0
+
+
+def test_tsiolkovsky_budget_and_cosmic_speeds():
+    v1 = circular_speed(KERBIN.mu, KERBIN.radius_m + 100_000.0)
+    v2 = escape_speed(KERBIN.mu, KERBIN.radius_m + 100_000.0)
+    assert abs(v2 / v1 - math.sqrt(2.0)) < 1e-12
+    df = compute_tsiolkovsky_stage_budget()
+    assert len(df) == 4
+    total_dv = float(df["Δv_Циолковского_м_с"].iloc[-1])
+    assert 7200.0 < total_dv < 8000.0
+
+
+def test_duna_deorbit_formula_and_simulation():
+    r_p = DUNA.radius_m + 229_937.0
+    r_a = DUNA.radius_m + 1_687_220.0
+    a0 = 0.5 * (r_p + r_a)
+    dv = deorbit_delta_v(DUNA.mu, r_a, a0, DUNA.radius_m + 20_000.0)
+    assert dv < 0.0
+    assert 30.0 < abs(dv) < 90.0
+
+    res = simulate_duna_deorbit()
+    assert res.fuel_required_kg < 40.0
+    assert res.fuel_remaining_after_kg > 150.0
+    assert float(res.trajectory_df["altitude_m"].min()) <= 21_000.0
+
+    tbl = deorbit_parametric_table()
+    assert len(tbl) == 5
+    # Чем глубже вход в атмосферу (ниже h_входа), тем больше Δv схода
+    assert tbl["Δv_схода_м_с"].iloc[-1] > tbl["Δv_схода_м_с"].iloc[0]
