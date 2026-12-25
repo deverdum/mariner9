@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+data/
+.DS_Store
+output/video/*.mov*
+output/video/*.mp4*
